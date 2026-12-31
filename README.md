@@ -10,12 +10,13 @@ An interactive Singapore Indoor Stadium explorer with a colour-coded seating pla
 
 - Interactive 3D arena, top-down seating plan and section-view camera.
 - Level 2, Level 3 and standing-area selection.
-- Section, row and seat ticket inputs, with section highlighting.
+- Section search with optional row and seat notes, an outlined section and its ticket category.
 - Viewer height and seated/standing eye-level estimates.
 - Normal and Concert modes, with illustrative performers, crowds, lightsticks and lighting.
 - A 29-song EXO playlist using individual YouTube releases and a visible player.
 - Responsive phone, tablet and desktop layouts, with touch rotation and pinch-to-zoom.
-- Shareable view URLs and reduced-motion support.
+- Shareable view URLs, keyboard map controls and reduced-motion support.
+- A static seating plan when WebGL is unavailable.
 
 ## Run locally
 
@@ -66,11 +67,11 @@ Additional earlier section data and reference images are retained with the expor
 
 ## Accuracy and playback limits
 
-This is an illustrative prototype, not an official venue map or measured seat-view service. The supplied EXhOrizon seating reference informs section outlines and categories. Individual chair positions, row counts, dimensions, audience placement and sightlines are estimated.
+This is an illustrative prototype, not an official venue map or measured seat-view service. The supplied EXhOrizon seating reference informs section outlines and categories. CAT 5 and CAT 6 are marked as restricted view, as on that plan. Individual chair positions, row counts, dimensions, audience placement and sightlines are estimated.
 
 Ticket row and seat numbers are preserved as entered, but the map currently locates the **section**, not the exact chair. Height-based views are approximate and should not be used as verified obstruction predictions.
 
-The soundtrack follows the user's selected playlist; it is not a verified Singapore concert setlist. MAMA uses the official **MAMA (Rearranged)** audio release. YouTube controls embedding, ads, regional availability and autoplay. If autoplay is blocked, press Play. The player stays visible during playback; closing the full playlist minimises it, and backgrounding the browser tab pauses playback.
+The soundtrack follows the user's selected playlist; it is not a verified Singapore concert setlist. MAMA uses the official **MAMA (Rearranged)** audio release. YouTube controls embedding, ads, regional availability and autoplay. If autoplay is blocked, press Play. The player lives at the bottom right. Its − and × buttons hide the window in a small tab while the music continues, and reopening it does not restart the song. Only Stop ends playback. Moving to another browser tab pauses the music, and it carries on from the same point when you return.
 
 ## Credits and rights
 
