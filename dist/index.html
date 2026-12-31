@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="theme-color" content="#090f1c">
   <meta name="color-scheme" content="dark">
   <title>Seatpeek · EXO PLANET #6 Singapore</title>
@@ -178,8 +179,9 @@
         <button id="playlist-stop" type="button" aria-label="Stop playing music" title="Stop playing"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M6 6h12v12H6z"/></svg><span>Stop</span></button>
       </div>
       <p id="playlist-status" role="status">Select any song to play.</p>
+      <button id="playlist-retry" type="button" class="secondary" hidden>Retry YouTube connection</button>
+      <div id="playlist-video" class="playlist-video"><div id="soundtrack-video"></div></div>
       <div id="playlist-tracks" class="playlist-tracks" role="group" aria-label="Choose a song to play"></div>
-      <div class="playlist-video"><div id="soundtrack-video"></div></div>
       <p class="playlist-note">A fan-chosen playlist of 29 songs, not a verified Singapore setlist. − and × hide this window and the music carries on. Only Stop ends it. <a id="soundtrack-source" href="https://www.youtube.com" target="_blank" rel="noopener">Open this song on YouTube</a></p>
     </div>
   </section>
@@ -244,7 +246,7 @@
   <script src="reference-layout.js?v=clear-seating-2"></script>
   <script src="crowd.js"></script>
   <script src="tracks.js"></script>
-  <script src="playlist.js?v=clear-seating-2"></script>
+  <script src="playlist.js?v=audio-recovery-1"></script>
   <script src="app.js?v=clear-seating-2"></script>
 </body>
 </html>
