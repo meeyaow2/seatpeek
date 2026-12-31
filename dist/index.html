@@ -6,12 +6,12 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="theme-color" content="#090f1c">
   <meta name="color-scheme" content="dark">
-  <title>Seatpeek · EXO PLANET #6 Singapore</title>
-  <meta name="description" content="An interactive, colour-coded section map for Singapore Indoor Stadium, based on a supplied concert seating reference.">
+  <title>Seatpeek · Compare concert sections</title>
+  <meta name="description" content="Compare concert sections side by side and explore illustrative stage views at Singapore Indoor Stadium and the National Stadium.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=clear-seating-2">
+  <link rel="stylesheet" href="style.css?v=venues-1">
 </head>
 <body>
   <a class="skip-link" href="#ticket-form">Skip to section finder</a>
@@ -24,57 +24,89 @@
   <main>
     <div class="intro-block">
       <h1>Find your place in the crowd.</h1>
-      <p class="intro">EXO PLANET #6 · EXhOrizon<br>Singapore Indoor Stadium · 26 July 2026</p>
+      <p class="intro">Compare sections before you buy, or find yours and look towards the stage.</p>
     </div>
 
-    <section class="viewer" id="viewer" aria-label="Interactive arena">
+    <section class="panel picker" aria-labelledby="picker-heading">
+      <h2 id="picker-heading" class="sr-only">Venue and layout</h2>
+      <div class="field">
+        <label for="venue">Venue</label>
+        <select id="venue"></select>
+      </div>
+      <div class="field">
+        <label for="layout">Event or layout</label>
+        <select id="layout"></select>
+      </div>
+      <p class="layout-line"><span id="layout-kind" class="kind"></span> <span id="layout-summary"></span></p>
+    </section>
+
+    <section class="viewer empty" id="viewer" aria-label="Venue map and views">
+      <div id="load-error" class="load-error" role="alert" hidden>
+        <p><strong>This layout did not load.</strong> Check your connection, then try again.</p>
+        <button id="load-retry" type="button" class="secondary">Try again</button>
+      </div>
       <div class="viewer-bar">
         <div class="view-switch" role="group" aria-label="Choose a view">
           <button id="orbit" type="button" class="active" aria-pressed="true">3D arena</button>
-          <button id="plan" type="button" aria-pressed="false">Seating plan</button>
+          <button id="planview" type="button" aria-pressed="false">Seating plan</button>
           <button id="seatview" type="button" aria-pressed="false">Section view</button>
-        </div>
-        <div id="pov-controls" class="pov-controls" hidden>
-          <label for="eyeheight" class="sr-only">Your posture</label>
-          <select id="eyeheight">
-            <option value="seated">Seated</option>
-            <option value="standing">Standing</option>
-          </select>
-          <label class="check"><input id="people" type="checkbox" checked> Show people</label>
-          <button id="face-stage" type="button">Face stage</button>
         </div>
       </div>
 
       <div class="scene-wrap">
-        <canvas id="scene" tabindex="0" role="application" aria-roledescription="3D map" aria-label="Singapore Indoor Stadium seating map with coloured sections, stage and standing pens" aria-describedby="scene-keys"></canvas>
-        <p id="scene-keys" class="sr-only">Use the arrow keys to turn the view or move a zoomed plan, plus and minus to zoom, and 0 to reset. Choose a section with the section buttons.</p>
-        <p id="scene-label" class="scene-label">Illustrative model · not to scale</p>
+        <div id="scene" class="scene" tabindex="0" role="application" aria-roledescription="venue map" aria-label="Venue map" aria-describedby="scene-keys">
+          <div id="plan-view" class="plan-view"></div>
+          <canvas id="arena" hidden></canvas>
+        </div>
+        <p id="scene-keys" class="sr-only">Use the arrow keys to turn the view or move a zoomed plan, plus and minus to zoom, and 0 to reset. Choose a section with the section finder.</p>
+        <p id="scene-label" class="scene-label"></p>
+        <p id="scene-loading" class="scene-loading" role="status" hidden>Loading the 3D arena…</p>
+        <div id="mini" class="mini" hidden><div id="mini-map"></div><p>You, looking this way</p></div>
         <div class="tools" role="group" aria-label="Map controls">
           <button id="plus" type="button" aria-label="Zoom in">+</button>
           <button id="minus" type="button" aria-label="Zoom out">−</button>
           <button id="reset" type="button" aria-label="Reset this view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10A8 8 0 1 1 4 13.5"/></svg></button>
         </div>
         <button id="pause-motion" class="pause-motion" type="button" hidden>Pause motion</button>
-        <p class="gesture" id="gesture">Drag to rotate · Scroll to zoom · Select a section</p>
-        <div id="scene-fallback" class="scene-fallback" hidden>
-          <p><strong>The 3D arena could not start.</strong> This browser or device has WebGL turned off or unavailable. The concert seating reference is shown instead.</p>
-          <img alt="EXO PLANET 6 EXhOrizon Singapore seating plan, showing the stage, standing pens and seating sections by ticket category">
-        </div>
+        <p class="gesture" id="gesture"></p>
+      </div>
+      <div id="pov-controls" class="pov-controls" role="group" aria-label="Section view controls" hidden>
+        <button id="face-stage" type="button">Face main stage</button>
+        <button id="face-runway" type="button">Face runway</button>
+        <button id="overview" type="button">Return to overview</button>
+        <label for="eyeheight" class="sr-only">Your posture</label>
+        <select id="eyeheight">
+          <option value="seated">Seated</option>
+          <option value="standing">Standing</option>
+        </select>
+        <label class="check"><input id="people" type="checkbox" checked> Show people</label>
+      </div>
+      <div id="scene-fallback" class="scene-fallback" role="status" hidden>
+        <p id="fallback-text"></p>
+        <button id="fallback-retry" type="button" class="text-button">Try 3D again</button>
       </div>
 
       <div class="selection-card">
         <div class="selection-main">
           <h2 id="selection">No section selected</h2>
-          <p id="selecteddetail">Pick a section on the map or from the list.</p>
+          <p id="selecteddetail">Pick a section on the map, or use the section finder.</p>
         </div>
-        <ul id="selection-categories" class="category-chips" aria-label="Ticket categories in this section"></ul>
+        <ul id="selection-categories" class="category-chips" aria-label="Ticket category for this section"></ul>
+        <div id="selection-actions" class="selection-actions" hidden>
+          <button id="add-compare" type="button" class="action main">Add to compare</button>
+          <button id="open-view" type="button" class="action">See section view</button>
+          <button id="favourite" type="button" class="action" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4.5L6 20z"/></svg><span id="favourite-text">Save</span></button>
+        </div>
+        <p id="ticket-note" class="ticket-note"></p>
         <p id="source-status" class="source-status"></p>
       </div>
 
+      <div id="tray" class="tray" role="group" aria-label="Sections to compare" hidden></div>
+
       <div class="legend">
-        <h2 class="legend-title">Ticket categories (unverified)</h2>
+        <h2 id="legend-title" class="legend-title"></h2>
         <ul id="legend-list"></ul>
-        <p class="hint">Read from a low-resolution concert plan. Check your ticket or the organiser’s map.</p>
+        <p id="legend-note" class="hint"></p>
       </div>
     </section>
 
@@ -82,33 +114,29 @@
       <section class="panel ticket-settings" aria-labelledby="ticket-heading">
         <h2 id="ticket-heading">Find your section</h2>
         <form id="ticket-form" novalidate>
-          <div class="segmented" role="group" aria-label="Seating level or standing pens">
-            <button type="button" id="area-l2" class="active" aria-pressed="true">Level 2</button>
-            <button type="button" id="area-l3" aria-pressed="false">Level 3</button>
-            <button type="button" id="area-standing" aria-pressed="false">Standing</button>
-          </div>
+          <div id="area-tabs" class="segmented" role="group" aria-label="Seating level or floor area"></div>
           <p id="area-caption" class="hint"></p>
           <div id="area-options" class="area-options" role="group" aria-labelledby="area-caption"></div>
 
           <div class="ticket-fields">
             <div class="field">
               <label for="section">Section</label>
-              <input id="section" type="text" list="section-options" placeholder="e.g. 211" autocomplete="off" aria-describedby="ticket-error">
+              <input id="section" type="text" list="section-options" autocomplete="off" aria-describedby="ticket-error">
               <datalist id="section-options"></datalist>
             </div>
             <div id="assigned-seats" class="field-pair">
               <div class="field">
-                <label for="row">Row</label>
+                <label for="row">Row note</label>
                 <input id="row" type="text" inputmode="numeric" placeholder="Optional" autocomplete="off" aria-describedby="ticket-error seat-hint">
               </div>
               <div class="field">
-                <label for="seat">Seat</label>
+                <label for="seat">Seat note</label>
                 <input id="seat" type="text" inputmode="numeric" placeholder="Optional" autocomplete="off" aria-describedby="ticket-error seat-hint">
               </div>
             </div>
             <div id="standing-position" class="field-pair" hidden>
               <div class="field">
-                <label for="pen-depth">Depth in pen</label>
+                <label for="pen-depth">Rough depth</label>
                 <select id="pen-depth">
                   <option value="0.15">Front</option>
                   <option value="0.5" selected>Middle</option>
@@ -116,7 +144,7 @@
                 </select>
               </div>
               <div class="field">
-                <label for="pen-side">Across pen</label>
+                <label for="pen-side">Rough side</label>
                 <select id="pen-side">
                   <option value="0.15">Left</option>
                   <option value="0.5" selected>Centre</option>
@@ -125,7 +153,7 @@
               </div>
             </div>
           </div>
-          <p id="seat-hint" class="hint">Row and seat are kept as a note. The map can only mark your section, not your exact seat.</p>
+          <p id="seat-hint" class="hint">Row and seat are kept as notes in your link. They do not move the map or the camera, because no source gives seat positions.</p>
           <p id="ticket-error" class="field-error" role="alert"></p>
           <button id="locate" class="primary" type="submit">Show on map</button>
           <p id="ticket-status" class="hint ticket-status" role="status"></p>
@@ -134,6 +162,7 @@
 
       <section class="panel preview-settings" aria-labelledby="preview-heading">
         <h2 id="preview-heading">Set up your view</h2>
+        <p class="hint first">Your height, posture and crowd mode change the picture.</p>
         <div class="field">
           <label for="viewer-height">Your height (cm)</label>
           <input id="viewer-height" type="text" value="165" inputmode="numeric" autocomplete="off" aria-describedby="height-summary height-error">
@@ -150,14 +179,37 @@
         </div>
         <button class="secondary" id="pov" type="button">See an illustrative view</button>
         <button class="text-button share" id="share" type="button">Copy link to this view</button>
-        <p class="notice"><strong>These are not exact seat views.</strong> The view is drawn from the middle of your section, or the pen position you pick. Heights, people and anything blocking the stage are estimated.</p>
+        <p class="notice"><strong>These are not exact seat views.</strong> The camera sits in the middle of your section, or the rough pen position you pick. Heights, people and anything blocking the stage are estimated.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="saved-heading">
+        <h2 id="saved-heading" tabindex="-1">Saved sections</h2>
+        <p id="favourites-empty" class="hint first">Nothing saved yet. Pick a section, then press Save to keep it on this device.</p>
+        <ul id="favourites" class="favourites"></ul>
       </section>
     </div>
+
+    <section id="compare" class="compare" aria-labelledby="compare-heading">
+      <div class="compare-top">
+        <h2 id="compare-heading" tabindex="-1">Compare sections</h2>
+        <div class="compare-tools">
+          <button id="compare-undo" type="button" class="text-button" hidden>Undo clear</button>
+          <button id="compare-share" type="button" class="action" hidden>Copy comparison link</button>
+          <button id="compare-clear" type="button" class="action" hidden>Clear all</button>
+        </div>
+      </div>
+      <div id="compare-empty" class="compare-empty">
+        <p>Put up to three sections side by side to see how close, how high and how far to the side they are. They can come from different venues.</p>
+        <button id="compare-start" type="button" class="secondary">Pick a section</button>
+      </div>
+      <p id="compare-note" class="compare-note"></p>
+      <ul id="compare-list" class="compare-list"></ul>
+    </section>
   </main>
 
   <footer>
     <p>Made for the moment before the moment.</p>
-    <p>Category colours follow the supplied concert plan. Event layouts vary. Independent, unaffiliated project.</p>
+    <p>Event layouts vary, so check the organiser’s plan before you buy. Independent, unaffiliated project.</p>
   </footer>
 
   <!-- Soundtrack: the tab and the window share one mounted player at the bottom right. -->
@@ -199,7 +251,11 @@
     <div class="dialog-body">
       <p class="lead">Seatpeek helps you find your section and get a feel for it. It is an illustration, not a measured seat view or an official venue map.</p>
 
-      <h3>What comes from the concert plan</h3>
+      <p>Each fact below is marked verified, approximate or unknown. If a source does not say something, Seatpeek says “Not provided” rather than guessing.</p>
+      <div id="accuracy"></div>
+
+      <div id="exo-notes">
+      <h3>What comes from the EXhOrizon plan</h3>
       <ul>
         <li>The section outlines, ticket category colours, central stage hub, side runways and standing pens follow the supplied EXO PLANET #6 seating plan for 26 July 2026, 6pm.</li>
         <li>The plan image is low resolution, so section sizes, floor zone boundaries and seat positions are approximate. The map is not to scale.</li>
@@ -211,10 +267,13 @@
       </ul>
       <img class="reference-map" loading="lazy" src="exo-exhorizon-2026-reference.png" width="399" height="501" alt="Supplied EXO PLANET 6 EXhOrizon Singapore seating plan dated 26 July 2026">
       <p class="credit">Image rights remain with their respective owners. Check the organiser’s original map for event categories and conditions.</p>
+      </div>
 
       <h3>What is estimated in the section view</h3>
       <ul>
-        <li>The camera sits at a representative point in your section, not at your seat. The supplied maps have no row or seat coordinates, so your row and seat are kept only as a note.</li>
+        <li>The camera sits at a representative point in your section, not at your seat. The sources have no row or seat coordinates, so your row and seat are kept only as a note.</li>
+        <li>“Closest”, “about midway” and “furthest” rank each section against the others in the same layout. No source gives a reliable scale, so Seatpeek does not show distances or angles in numbers.</li>
+        <li>Restricted view is only shown where an event plan says so. “None listed” does not mean the view is clear.</li>
         <li>Tier heights, row spacing, chairs, aisles, rails and the people around you are illustrative. Chairs and people do not show real row counts, seat counts or capacity.</li>
         <li>Standing eye level is your height minus 11 cm. Seated eye level is a 45 cm seat plus 46% of your standing eye level. Real bodies and seats vary.</li>
         <li>Nothing here is a verified prediction of what will block your view.</li>
@@ -222,7 +281,7 @@
 
       <h3>What is illustrative in the show</h3>
       <ul>
-        <li>The LED walls, side screens, speakers, lighting rig, stage steps and overhead display are based on the supplied stage photographs. They are not a verified production or rigging plan.</li>
+        <li>The LED walls, side screens, speakers, lighting rig, stage steps and overhead display follow the mood of the supplied stage photographs and are used in every layout. They are not a verified production or rigging plan.</li>
         <li>Normal mode uses house lights. Concert mode dims them and adds lightsticks, sweeping beams and five simulated performers.</li>
         <li>The performers’ hair and black outfits are inspired by the supplied poster. They are not verified likenesses, and their movement is not synchronised to the music.</li>
         <li>Motion can be paused, and starts paused if your device asks for reduced motion.</li>
@@ -242,11 +301,9 @@
 
   <div id="toast" role="status"></div>
 
-  <script src="three.min.js"></script>
-  <script src="reference-layout.js?v=clear-seating-2"></script>
-  <script src="crowd.js"></script>
   <script src="tracks.js"></script>
   <script src="playlist.js?v=audio-recovery-1"></script>
-  <script src="app.js?v=clear-seating-2"></script>
+  <script type="module" src="js/app.js?v=venues-1"></script>
+  <noscript><p class="noscript">Seatpeek needs JavaScript to draw the map.</p></noscript>
 </body>
 </html>

@@ -1,9 +1,12 @@
 {
   "name": "seatpeek",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "An illustrative Singapore Indoor Stadium seating and concert-view explorer",
+  "type": "module",
+  "description": "An illustrative concert seating explorer for comparing sections across venues",
   "scripts": {
-    "check": "node --check dist/app.js && node --check dist/crowd.js && node --check dist/reference-layout.js && node --check dist/playlist.js && node --check dist/tracks.js && node --check dist/sections.js"
+    "check": "for f in dist/*.js dist/js/*.js; do node --check \"$f\" || exit 1; done && npm test",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser/run.cjs"
   }
 }

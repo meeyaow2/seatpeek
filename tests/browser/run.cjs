@@ -1,0 +1,144 @@
+// Browser checks. Needs Playwright with Chromium; axe-core is optional (AXE=path/to/axe.min.js).
+// Run everything with "npm run test:browser", or name groups: "npm run test:browser -- music compare".
+// YouTube is replaced by a stand-in player, so these checks do NOT prove that real songs play.
+const { chromium } = require('playwright');
+const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const root = path.resolve(__dirname, '../..'), types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg' };
+const server = http.createServer((request, response) => {
+  let file = path.join(root, decodeURIComponent(new URL(request.url, 'http://x').pathname)); if (file.endsWith(path.sep)) file += 'index.html';
+  fs.readFile(file, (error, body) => { response.writeHead(error ? 404 : 200, { 'content-type': types[path.extname(file)] || 'text/plain' }); response.end(body); });
+});
+const PLAYER = `window.calls=[];window.YT={PlayerState:{ENDED:0,PLAYING:1,PAUSED:2,BUFFERING:3,CUED:5},Player:class{
+  constructor(id,o){this.o=o;this.t=0;window.players=(window.players||0)+1;const f=document.createElement('iframe');f.title='Stand-in player';f.srcdoc='x';document.getElementById(id).replaceWith(f);window.frame0=f;setTimeout(()=>o.events.onReady({}),30)}
+  say(data,call){if(call)calls.push(call);this.o.events.onStateChange({data})} loadVideoById(id){this.t=0;this.say(1,'load '+id)} cueVideoById(){this.say(5)} playVideo(){this.say(1,'play')} pauseVideo(){this.say(2,'pause')} stopVideo(){this.say(5,'stop')} getCurrentTime(){return this.t} seekTo(t){this.t=t} unMute(){} destroy(){calls.push('destroy')}}};onYouTubeIframeAPIReady()`;
+
+let browser, base; const desk = { viewport: { width: 1280, height: 900 } }, phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+async function open(query = '', options = {}, before) {
+  const context = await browser.newContext({ ...desk, ...options }), page = await context.newPage(); page.errors = [];
+  page.on('pageerror', error => page.errors.push(error.message));
+  await page.route(/fonts\.g/, route => route.abort()); await page.route(/youtube\.com\/iframe_api/, route => route.fulfill({ contentType: 'text/javascript', body: PLAYER }));
+  if (before) await before(page, context);
+  await page.goto(base + 'dist/index.html' + query); return page;
+}
+const ready = page => page.waitForFunction(() => window.seatpeekStats && !document.getElementById('arena').hidden);
+const text = (page, selector) => page.locator(selector).innerText();
+const settled = page => page.waitForFunction(() => { const s = window.seatpeekStats(); return !s.moving && !s.running; }, null, { timeout: 60000 });
+const pick = async (page, id) => { await page.fill('#section', id); await page.press('#section', 'Enter'); };
+
+const groups = {
+  async music() {
+    const page = await open('?view=plan&zone=211'); await page.waitForFunction(() => document.getElementById('selection').textContent === 'Section 211');
+    await page.click('#soundtrack-tab'); await page.waitForFunction(() => window.players === 1); await page.waitForTimeout(100); await page.click('#soundtrack-play');
+    await page.evaluate(() => { frame0.id = 'first'; calls.length = 0; });
+    await page.click('#playlist-minimise'); assert.equal(await page.isVisible('#soundtrack-tab'), true);
+    await page.selectOption('#venue', 'national-stadium'); await page.waitForFunction(() => /national-stadium/.test(location.search));
+    await page.selectOption('#layout', 'national-centre-stage'); await page.waitForFunction(() => /centre/.test(location.search));
+    await pick(page, '112'); await page.click('#add-compare'); await pick(page, '425'); await page.click('#add-compare'); await page.click('#compare-clear'); await page.click('#favourite');
+    await page.click('#soundtrack-tab'); await page.click('#music-close'); await page.click('#soundtrack-tab');
+    assert.deepEqual(await page.evaluate(() => [calls, window.players, document.querySelectorAll('#first').length]), [[], 1, 1], 'nothing touched the player');
+    const box = await page.locator('#soundtrack-panel').boundingBox(); assert.ok(box.x + box.width > 1240 && box.y + box.height > 860, 'bottom right');
+    await page.click('#playlist-stop'); assert.deepEqual(await page.evaluate(() => calls), ['stop']);
+    await page.click('#crowd-show'); assert.equal(await page.evaluate(() => window.players), 1); assert.deepEqual(page.errors, []);
+  },
+  async venues() {
+    const page = await open(); await ready(page);
+    assert.match(await text(page, '#legend-title'), /unverified/);
+    await pick(page, '208'); assert.match(await text(page, '#selection-categories'), /Inferred, unverified/); assert.match(await text(page, '#source-status'), /not confirmed/);
+    await page.selectOption('#layout', 'super-show-9-2022'); await page.waitForFunction(() => /super-show/.test(location.search));
+    assert.match(await text(page, '#toast'), /208 is not in this layout/); assert.equal(await text(page, '#selection'), 'No section selected');
+    await pick(page, '221'); assert.match(await text(page, '#ticket-error'), /not on sale/);
+    await pick(page, '330'); assert.match(await text(page, '#selection-categories'), /From the event plan[\s\S]*CAT 6 · S\$198/);
+    await page.selectOption('#layout', 'exhorizon-2026'); await page.waitForFunction(() => /exhorizon/.test(location.search)); assert.equal(await text(page, '#selection'), 'Section 330', 'a shared section stays selected');
+    await page.selectOption('#venue', 'national-stadium'); await page.waitForFunction(() => /national-end/.test(location.search));
+    assert.match(await text(page, '#layout-summary'), /Not a real event/); await pick(page, '107a'); assert.match(await text(page, '#selection-categories'), /not provided/); assert.deepEqual(page.errors, []);
+  },
+  async compare() {
+    const page = await open('?view=plan'); await page.waitForSelector('#area-options button');
+    for (const id of ['211', '330', 'pen a']) { await pick(page, id); await page.click('#add-compare'); }
+    assert.match(await text(page, '#tray'), /Comparing 3 of 3/);
+    await pick(page, '219'); await page.click('#add-compare'); assert.match(await text(page, '#tray'), /Replace which section with 219/);
+    await page.click('.tray-chip >> text=330'); await page.waitForFunction(() => document.querySelectorAll('.compare-card').length === 3 && /219/.test(document.getElementById('compare-list').textContent));
+    assert.deepEqual(await page.locator('.compare-card h3').allInnerTexts(), ['Section 211', 'Section 219', 'Standing Pen A']);
+    const tops = await page.locator('.compare-card dt').evaluateAll(items => items.filter(item => item.textContent === 'Price').map(item => Math.round(item.getBoundingClientRect().top))); assert.equal(new Set(tops).size, 1, 'rows line up');
+    assert.doesNotMatch(await text(page, '#compare'), /\bscore\b|\d+ ?(m|metres|°)\b/i);
+    await page.click('[aria-label="Replace Section 211"]'); await pick(page, '231'); assert.match(await text(page, '#add-compare'), /Swap in for 211/); await page.click('#add-compare');
+    await page.waitForFunction(() => /Section 231/.test(document.getElementById('compare-list').textContent));
+    await page.click('[aria-label="Remove Standing Pen A from comparison"]'); await page.waitForFunction(() => document.querySelectorAll('.compare-card').length === 2);
+    await page.waitForFunction(() => document.querySelectorAll('.preview img').length === 2, null, { timeout: 60000 });
+    const pictures = await page.locator('.preview img').evaluateAll(items => items.map(item => item.src)); assert.equal(new Set(pictures).size, 2, 'each section has its own picture'); assert.ok(pictures.every(src => src.length > 8000), 'pictures are not blank');
+    await page.click('#compare-clear'); assert.equal(await page.isVisible('#compare-empty'), true); await page.click('#compare-undo'); await page.waitForFunction(() => document.querySelectorAll('.compare-card').length === 2); assert.deepEqual(page.errors, []);
+  },
+  async links() {
+    const page = await open('?view=plan&layout=national-end-stage&zone=425&compare=national-end-stage:425,exhorizon-2026:PA'); await page.waitForFunction(() => document.querySelectorAll('.compare-card').length === 2);
+    assert.equal(await text(page, '#selection'), 'Section 425'); assert.match(await text(page, '#compare-note'), /different layouts/);
+    await page.click('#favourite'); await page.click('.tray-chip >> text=425'); await page.goto(base + 'dist/index.html?view=plan'); await page.waitForFunction(() => document.querySelectorAll('.compare-card').length === 1);
+    assert.match(await text(page, '#favourites'), /Section 425/); await page.click('.saved-open'); await page.waitForFunction(() => document.getElementById('selection').textContent === 'Section 425' && /national-end/.test(location.search));
+    const old = await open('?zone=330&view=plan&eye=standing&height=150&people=0&row=3&seat=12'); await old.waitForFunction(() => document.getElementById('selection').textContent === 'Section 330');
+    assert.match(await text(old, '#ticket-note'), /Row 3, Seat 12\. It does not change/); assert.equal(await old.inputValue('#viewer-height'), '150');
+    const bad = await open('?layout=gone&zone=9&view=plan&compare=gone:1'); await bad.waitForFunction(() => /not available/.test(document.getElementById('toast').textContent)); assert.equal(await text(bad, '#selection'), 'No section selected');
+    const front = await browser.newContext(desk).then(context => context.newPage()); await front.route(/fonts\.g|youtube/, route => route.abort()); await front.goto(base + '?zone=212&view=plan'); await front.waitForFunction(() => document.getElementById('selection')?.textContent === 'Section 212');
+  },
+  async failures() {
+    const none = await open('?zone=211&view=pov&compare=exhorizon-2026:211', {}, page => page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, { apply: (f, self, args) => /webgl/.test(args[0]) ? null : Reflect.apply(f, self, args) }); }));
+    await none.waitForSelector('#scene-fallback:visible'); assert.equal(await none.isVisible('.plan-svg'), true); await none.locator('#plan-view [data-zone="PA"]').click(); assert.equal(await text(none, '#selection'), 'Standing Pen A');
+    await none.click('#add-compare'); await none.waitForFunction(() => document.querySelectorAll('.compare-card .mini-map').length === 2);
+    let fail = true; const data = await open('?view=plan', {}, page => page.route(/exhorizon-2026\.json/, route => fail ? route.abort() : route.continue())); await data.waitForSelector('#load-error:visible'); fail = false; await data.click('#load-retry'); await data.waitForSelector('.plan-section'); assert.equal(await data.isVisible('#load-error'), false);
+    let broken = true; const three = await open('', {}, page => page.route(/three\.min\.js/, route => broken ? route.abort() : route.continue())); await three.waitForSelector('#scene-fallback:visible'); broken = false; await three.click('#fallback-retry'); await ready(three);
+    const blocked = await open('?view=plan&zone=211', {}, page => page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } }))); await blocked.waitForSelector('#add-compare:visible'); await blocked.click('#add-compare'); assert.match(await text(blocked, '#tray'), /Comparing 1/);
+    for (const page of [none, data, three, blocked]) assert.deepEqual(page.errors, []);
+  },
+  async views() {
+    const requests = [], lazy = await open('?view=plan&zone=211', {}, page => page.on('request', request => requests.push(request.url()))); await lazy.waitForSelector('.plan-section'); await lazy.waitForTimeout(600); assert.ok(!requests.some(url => /three\.min/.test(url)), '3D is not fetched for the plan');
+    await lazy.click('#seatview'); await ready(lazy); await settled(lazy);
+    assert.match(await text(lazy, '#scene-label'), /Illustrative view from the middle of Section 211/); assert.equal(await lazy.isVisible('#mini-map svg'), true);
+    const aim = () => lazy.locator('.mini-eye').getAttribute('transform'), stage = await aim(); await lazy.click('#face-runway'); await settled(lazy); assert.notEqual(await aim(), stage, 'the runway is another direction'); await lazy.click('#face-stage'); await settled(lazy); assert.equal(await aim(), stage);
+    await lazy.focus('#scene'); await lazy.keyboard.press('ArrowRight'); await settled(lazy); assert.notEqual(await aim(), stage, 'arrow keys look around'); await lazy.keyboard.press('0'); await settled(lazy); assert.equal(await aim(), stage);
+    await lazy.click('#overview'); await settled(lazy); assert.equal(await text(lazy, '#selection'), 'Section 211');
+    const still = (await lazy.evaluate(() => seatpeekStats().frames)); await lazy.waitForTimeout(500); assert.equal(await lazy.evaluate(() => seatpeekStats().frames), still, 'no drawing while nothing moves'); assert.deepEqual(lazy.errors, []);
+  },
+  async motion() {
+    const page = await open('?zone=211&view=orbit'); await ready(page); await settled(page); await page.click('#crowd-show'); await page.click('#playlist-minimise'); await page.evaluate(() => scrollTo(0, 0)); await page.waitForFunction(() => seatpeekStats().running);
+    const frames = () => page.evaluate(() => seatpeekStats().frames);
+    await page.evaluate(() => scrollTo(0, 99999)); await page.waitForTimeout(1500); const away = await frames(); await page.waitForTimeout(700); assert.equal(await frames(), away, 'paused off screen');
+    await page.evaluate(() => scrollTo(0, 0)); await page.waitForFunction(value => seatpeekStats().frames > value, away);
+    await page.click('#planview'); await page.waitForTimeout(400); const flat = await frames(); await page.waitForTimeout(500); assert.equal(await frames(), flat, 'paused behind the plan'); await page.click('#orbit');
+    await page.waitForFunction(value => seatpeekStats().frames > value, flat); await page.click('#pause-motion'); await settled(page); assert.equal(await text(page, '#pause-motion'), 'Resume motion');
+    const calm = await open('?zone=211&view=orbit&crowd=show', { reducedMotion: 'reduce' }); await ready(calm); assert.equal(await text(calm, '#pause-motion'), 'Resume motion', 'starts paused'); await calm.evaluate(() => EXOPlaylist.close());
+    await calm.click('#seatview'); assert.equal(await calm.evaluate(() => seatpeekStats().moving), false, 'no camera travel'); assert.deepEqual([...page.errors, ...calm.errors], []);
+  },
+  async touch() {
+    const page = await open('?zone=211&view=orbit', phone); await ready(page); await settled(page);
+    const client = await page.context().newCDPSession(page), box = await page.locator('#scene').boundingBox(), x = box.x + 120, y = box.y + box.height * .6;
+    const swipe = async (dx, dy) => { await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); for (let i = 1; i <= 10; i++) { await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * i / 10, y: y + dy * i / 10 }] }); await page.waitForTimeout(20); } await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(600); };
+    await swipe(0, -220); assert.ok(await page.evaluate(() => scrollY) > 80, 'a vertical swipe over the 3D arena scrolls the page');
+    await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(300); const frames = await page.evaluate(() => seatpeekStats().frames); await swipe(90, 0); assert.ok(await page.evaluate(() => seatpeekStats().frames) > frames, 'a sideways swipe turns the arena'); assert.equal(await page.evaluate(() => scrollY), 0);
+    await page.tap('#planview'); await swipe(0, -200); assert.ok(await page.evaluate(() => scrollY) > 80, 'and over the plan'); await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(300);
+    await page.locator('.plan-section[data-zone="PB"]').tap(); assert.equal(await text(page, '#selection'), 'Standing Pen B'); assert.deepEqual(page.errors, []);
+  },
+  async layout() {
+    const axe = process.env.AXE && fs.readFileSync(process.env.AXE, 'utf8'); if (!axe) console.log('  axe skipped: set AXE to run it');
+    const query = '?layout=national-end-stage&zone=425&view=plan&row=12&seat=8&compare=exhorizon-2026:211,exhorizon-2026:VIP-W,national-end-stage:425';
+    await Promise.all([[320, 640], [360, 740], [390, 844], [844, 390], [768, 1024], [1024, 768], [1280, 800], [1920, 1080]].map(async ([width, height]) => {
+      const page = await open(query, { viewport: { width, height }, hasTouch: width < 900, isMobile: width < 900, reducedMotion: 'reduce' }); await page.waitForFunction(() => document.querySelectorAll('.compare-card').length === 3); await page.waitForTimeout(300);
+      const found = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth, cut: [...document.querySelectorAll('main button, main select')].filter(item => item.offsetParent && item.scrollWidth > item.clientWidth + 1).map(item => item.id || item.textContent), small: [...document.querySelectorAll('button, select, input:not([type=checkbox])')].filter(item => item.offsetParent).map(item => [item.id || item.textContent, item.getBoundingClientRect()]).filter(([, box]) => box.width < 44 || box.height < 44).map(([name]) => name), tab: document.getElementById('soundtrack-tab').getBoundingClientRect().right <= innerWidth }));
+      assert.deepEqual(found, { over: 0, cut: [], small: [], tab: true }, `${width}px`);
+      if (axe) { await page.evaluate(axe); for (const dialog of [false, true]) { if (dialog) await page.click('#about'); const problems = await page.evaluate(() => axe.run().then(result => result.violations.map(item => `${item.id}: ${item.nodes.slice(0, 3).map(node => node.target)}`))); assert.deepEqual(problems, [], `${width}px axe`); } }
+      assert.deepEqual(page.errors, []); await page.context().close();
+    }));
+  },
+  async keyboard() {
+    const page = await open('?view=plan'); await page.waitForSelector('#area-options button'); await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.className), 'skip-link');
+    await page.focus('#area-options button'); await page.keyboard.press('Enter'); assert.equal(await text(page, '#selection'), 'Section 208'); assert.equal(await page.evaluate(() => document.activeElement.textContent), '208', 'focus stays on the section');
+    await page.focus('#add-compare'); await page.keyboard.press('Enter'); await page.focus('#tray-go'); await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => document.activeElement.id), 'compare-heading');
+    await page.waitForSelector('.compare-card'); await page.focus('.compare-card [aria-label^=Remove]'); await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => document.activeElement.id), 'compare-heading');
+    await page.focus('#about'); await page.keyboard.press('Enter'); assert.equal(await page.isVisible('#accuracy .facts'), true); await page.keyboard.press('Escape'); assert.equal(await page.evaluate(() => document.activeElement.id), 'about');
+    await page.focus('#scene'); assert.notEqual(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'none'); assert.deepEqual(page.errors, []);
+  }
+};
+
+(async () => {
+  await new Promise(done => server.listen(0, done)); base = `http://localhost:${server.address().port}/`;
+  browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  let failed = 0; for (const name of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(groups)) { const start = Date.now(); try { await groups[name](); console.log(`PASS ${name} (${((Date.now() - start) / 1000).toFixed(1)}s)`); } catch (error) { failed++; console.log(`FAIL ${name}: ${error.stack.split('\n').slice(0, 14).join('\n')}`); } for (const context of browser.contexts()) await context.close(); }
+  await browser.close(); server.close(); process.exitCode = failed ? 1 : 0;
+})();

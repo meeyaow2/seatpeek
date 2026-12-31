@@ -1,0 +1,426 @@
+// The 3D arena. It draws any venue and layout from the data files.
+// Heights, rows, chairs, people and stage dressing are illustrative.
+import { bounds, colourOf } from './plan.js';
+import { centroid, pointIn, insidePolygon } from './model.js';
+import { createPerformer, paintScreen } from './show.js';
+
+const STAGE_TOP = 2.2;
+let loading = null;
+
+const script = src => new Promise((resolve, reject) => {
+  const tag = document.createElement('script'); tag.src = src; tag.onload = resolve;
+  tag.onerror = () => { tag.remove(); reject(new Error(`${src} did not load`)); }; document.head.append(tag);
+});
+// Three.js and the crowd are only fetched when a 3D view is first needed.
+export function loadArena() {
+  loading ||= script('three.min.js').then(() => script('crowd.js')).then(() => window.THREE).catch(error => { loading = null; throw error; });
+  return loading;
+}
+
+export const heightAt = (section, v) => {
+  const tier = section.tierInfo;
+  return tier ? tier.base + Math.min(tier.rows - 1, Math.floor(v * tier.rows)) * tier.rise : 0;
+};
+
+export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored }) {
+  const coarse = matchMedia('(pointer:coarse)').matches, light = coarse || (navigator.hardwareConcurrency || 8) <= 4;
+  const LIMITS = light ? { ratio: 1.5, chairs: 9000, near: 110, far: 3000 } : { ratio: 2, chairs: 20000, near: 240, far: 9000 };
+  const reduced = matchMedia('(prefers-reduced-motion:reduce)');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
+  let ratio = Math.min(devicePixelRatio || 1, LIMITS.ratio);
+  renderer.setPixelRatio(ratio);
+
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(42, 1, .1, 1200);
+  const house = new THREE.HemisphereLight(0xffffff, 0xe1e1e1, .72), sun = new THREE.DirectionalLight(0xffffff, .34);
+  sun.position.set(-20, 90, 35); scene.add(house, sun);
+  const temp = new THREE.Object3D(), UP = new THREE.Vector3(0, 1, 0), vec = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  /* ---------- Building one venue and layout ---------- */
+
+  // Many boxes in one draw call. Each can carry its own colour and section.
+  class Boxes {
+    constructor() { this.items = []; }
+    box(w, h, d, x, y, z, color, turn = 0, zone = null) {
+      temp.position.set(x, y, z); temp.rotation.set(0, turn, 0); temp.scale.set(w, h, d); temp.updateMatrix();
+      this.items.push({ matrix: temp.matrix.clone(), color, zone });
+    }
+    beam(a, b, size, color) {
+      const from = vec(...a), to = vec(...b), length = from.distanceTo(to); if (length < .001) return;
+      temp.position.copy(from).add(to).multiplyScalar(.5); temp.quaternion.setFromUnitVectors(UP, to.sub(from).normalize()); temp.scale.set(size, length, size); temp.updateMatrix();
+      this.items.push({ matrix: temp.matrix.clone(), color, zone: null });
+    }
+    build(parent, options = {}) {
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: .85, ...options }), Math.max(1, this.items.length)), color = new THREE.Color();
+      this.items.forEach((item, i) => { mesh.setMatrixAt(i, item.matrix); mesh.setColorAt(i, color.set(item.color)); });
+      mesh.count = this.items.length; mesh.frustumCulled = false; mesh.userData.items = this.items; parent.add(mesh); return mesh;
+    }
+  }
+
+  function slab(polygon, top, depth, color, parent, options = {}) {
+    const shape = new THREE.Shape(polygon.map(p => new THREE.Vector2(p[0], p[1])));
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }); geometry.rotateX(Math.PI / 2);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: .9, ...options }));
+    mesh.position.y = top; parent.add(mesh); return mesh;
+  }
+  function edge(polygon, y, color, parent, closed = true) {
+    const list = polygon.map(p => vec(p[0], y, p[1])); if (closed) list.push(list[0]);
+    parent.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(list), new THREE.LineBasicMaterial({ color })));
+  }
+  function badge(text, x, y, z, width) {
+    const face = document.createElement('canvas'); face.width = 192; face.height = 84; const c = face.getContext('2d');
+    c.fillStyle = 'rgba(11,20,36,.9)'; c.beginPath(); c.roundRect(3, 3, 186, 78, 20); c.fill();
+    c.fillStyle = '#fff'; c.font = `700 ${text.length > 4 ? 44 : 57}px Arial`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 96, 45);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(face), depthWrite: false, fog: false }));
+    sprite.position.set(x, y, z); sprite.scale.set(width, width * .4375, 1); return sprite;
+  }
+  function hull(list) {
+    const p = [...list].sort((a, b) => a[0] - b[0] || a[1] - b[1]), cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const half = source => { const out = []; for (const a of source) { while (out.length > 1 && cross(out.at(-2), out.at(-1), a) <= 0) out.pop(); out.push(a); } return out.slice(0, -1); };
+    return [...half(p), ...half(p.reverse())];
+  }
+
+  function buildSeating(world, model) {
+    const { venue, layout } = model, risers = new Boxes(), chairs = [], steps = new Boxes(), rails = new Boxes(), people = [];
+    const look = venue.look, focus = layout.stage.main, turnTo = p => Math.atan2(focus[0] - p[0], focus[1] - p[1]);
+    // Chairs never show real seat counts. Large venues get wider spacing to stay light.
+    const wanted = model.open.length > 100 ? 1.05 : .66;
+    for (const section of model.sections) {
+      const tier = section.tierInfo;
+      if (!tier) {
+        const color = colourOf(model, section), pad = slab(section.polygon, .1, .1, color, world.group); pad.userData.zone = section.id; world.pads.push(pad);
+        section.polygon.forEach((a, i) => { const b = section.polygon[(i + 1) % section.polygon.length]; if (section.kind === 'standing') { rails.beam([a[0], .95, a[1]], [b[0], .95, b[1]], .07, '#697586'); rails.beam([a[0], 0, a[1]], [a[0], .95, a[1]], .07, '#697586'); } });
+        const from = pointIn(section, .5, 0), to = pointIn(section, .5, 1), rows = Math.max(3, Math.min(24, Math.floor(Math.hypot(from[0] - to[0], from[1] - to[1]) / 1.05)));
+        for (let row = 0; row < rows; row++) {
+          const v = (row + .5) / rows, a = pointIn(section, .03, v), b = pointIn(section, .97, v), width = Math.hypot(a[0] - b[0], a[1] - b[1]), count = Math.max(1, Math.floor(width / .85));
+          for (let i = 0; i < count; i++) { const at = pointIn(section, .03 + .94 * (i + .5) / count, v); if (section.kind === 'seated') chairs.push({ at, y: .1, zone: section.id, scale: 1, front: false }); people.push({ at, y: .1, standing: section.kind === 'standing', zone: section.id, row, i }); }
+        }
+        continue;
+      }
+      const turn = Math.atan2(-section.outward[0], -section.outward[1]);
+      const first = pointIn(section, .5, 0), last = pointIn(section, .5, 1), depth = Math.hypot(first[0] - last[0], first[1] - last[1]) / tier.rows;
+      for (let row = 0; row < tier.rows; row++) {
+        const v = (row + .5) / tier.rows, a = pointIn(section, .02, v), b = pointIn(section, .98, v), width = Math.hypot(a[0] - b[0], a[1] - b[1]), y = heightAt(section, v), slope = -Math.atan2(b[1] - a[1], b[0] - a[0]);
+        const front = section.front && insidePolygon([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], section.front.polygon);
+        risers.box(width, tier.rise + .5, depth * 1.03, (a[0] + b[0]) / 2, y - (tier.rise + .5) / 2, (a[1] + b[1]) / 2, '#737f8e', slope, section.id);
+        risers.items.at(-1).front = front;
+        const aisle = Math.min(.22, 1.1 / (width || 1));
+        for (let half = 0; half < 2; half++) { const s = pointIn(section, .02 + aisle / 2, v + (half - .5) / 2 / tier.rows); steps.box(aisle * width * .9, .16, depth / 2, s[0], y - .06 + (half ? tier.rise / 2 : 0), s[1], '#aeb7c4', slope); }
+        if (section.closed) continue;
+        const count = Math.max(1, Math.floor(width * (1 - aisle) / wanted));
+        for (let i = 0; i < count; i++) {
+          const at = pointIn(section, .02 + aisle + (i + .5) / count * (.96 - aisle), v);
+          const vip = section.front ? insidePolygon(at, section.front.polygon) : false;
+          chairs.push({ at, y, turn, zone: section.id, scale: wanted / .66, front: vip }); people.push({ at, y, standing: false, zone: section.id, row, i });
+        }
+      }
+      // A guard rail along the front of every tier, which also makes the levels easier to read.
+      const a = pointIn(section, .01, 0), b = pointIn(section, .99, 0), y = tier.base, length = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      rails.beam([a[0], y + .95, a[1]], [b[0], y + .95, b[1]], .08, '#8390a3'); rails.beam([a[0], y + .5, a[1]], [b[0], y + .5, b[1]], .05, '#8390a3');
+      for (let d = 0; d <= length; d += 2.2) { const k = d / length; rails.beam([a[0] + (b[0] - a[0]) * k, y, a[1] + (b[1] - a[1]) * k], [a[0] + (b[0] - a[0]) * k, y + .95, a[1] + (b[1] - a[1]) * k], .06, '#8390a3'); }
+      const base = tier.base - tier.rise - .5;
+      if (base > .1) rails.box(length, base, .25, (a[0] + b[0]) / 2, base / 2, (a[1] + b[1]) / 2, '#1c2a42', -Math.atan2(b[1] - a[1], b[0] - a[0]));
+    }
+    const step = Math.max(1, chairs.length / LIMITS.chairs), shown = Array.from({ length: Math.floor(chairs.length / step) }, (_, i) => chairs[Math.floor(i * step)]);
+    const seat = new Boxes(), back = new Boxes();
+    for (const chair of shown) {
+      const turn = chair.turn ?? turnTo(chair.at), s = chair.scale; chair.turn = turn;
+      seat.box(.48 * s, .12, .48 * s, chair.at[0], chair.y + .45, chair.at[1], look.seat, turn, chair.zone); seat.items.at(-1).front = chair.front;
+      back.box(.48 * s, .55, .12, chair.at[0] - Math.sin(turn) * .24 * s, chair.y + .72, chair.at[1] - Math.cos(turn) * .24 * s, look.seat, turn, chair.zone); back.items.at(-1).front = chair.front;
+    }
+    world.risers = risers.build(world.group); world.seats = [seat.build(world.group), back.build(world.group)];
+    steps.build(world.group); rails.build(world.group, { metalness: .3, roughness: .5 });
+    world.people = people.map((person, i) => ({ point: vec(person.at[0], person.y, person.at[1]), angle: turnTo(person.at), standing: person.standing, zone: person.zone, hash: (person.row * 31 + person.i * 17 + i * 7) % 101 }));
+  }
+
+  function buildStage(world, model) {
+    const { stage } = model.layout, group = world.group, solids = new Boxes(), theme = model.layout.theme;
+    const deck = slab(stage.outline, STAGE_TOP, STAGE_TOP, '#303741', group, { roughness: .64, metalness: .12 }); deck.name = 'stage';
+    edge(stage.outline, STAGE_TOP + .04, '#cdd6e6', group); edge(stage.outline, .12, '#0b111a', group);
+    if (stage.inset) edge(stage.inset, STAGE_TOP + .03, '#8e99a7', group);
+    for (const seam of stage.seams || []) edge(seam, STAGE_TOP + .02, '#414954', group, false);
+    if (model.layout.soundDesk) { slab(model.layout.soundDesk, 1.3, 1.3, '#24282b', group); const at = centroid(model.layout.soundDesk); for (let i = -1; i < 2; i++) solids.box(1.2, .3, 1.6, at[0] + i * 1.7, 1.45, at[1], '#3c4858'); }
+
+    // Stage dressing is built facing +x, then turned to match the layout.
+    const dress = new THREE.Group(); group.add(dress);
+    let span = 24, depth = 0;
+    if (stage.back) {
+      const [a, b] = stage.back, across = [b[0] - a[0], b[1] - a[1]]; span = Math.hypot(...across);
+      let forward = [across[1] / span, -across[0] / span]; if (forward[0] * stage.facing[0] + forward[1] * stage.facing[1] < 0) forward = forward.map(value => -value);
+      dress.position.set((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2); dress.rotation.y = Math.atan2(-forward[1], forward[0]);
+      depth = Math.hypot(stage.main[0] - dress.position.x, stage.main[1] - dress.position.z);
+    } else dress.position.set(stage.main[0], 0, stage.main[1]);
+    const k = span / 36, kit = new Boxes(), art = document.createElement('canvas'); art.width = 1024; art.height = 448; paintScreen(art.getContext('2d'), 1024, 448, 0, false, theme);
+    world.screen = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(art), side: THREE.DoubleSide }); world.art = art; world.theme = theme;
+    const screen = (w, h, x, y, z, turn) => { const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), world.screen); mesh.position.set(x, y, z); mesh.rotation.y = turn; dress.add(mesh); return mesh; };
+    const top = 16 * k, front = stage.back ? 7 * k : 9;
+    world.lights = [];
+    if (stage.back) {
+      kit.box(.6 * k, 13.5 * k, 35 * k, .3 * k, 8.6 * k, 0, '#080c13');
+      for (const [z, width] of [[0, 18], [-13.3, 7.8], [13.3, 7.8]]) { kit.box(.3, 10.4 * k, (width + .4) * k, .75 * k, 8.8 * k, z * k, '#363b43'); screen(width * k, 10 * k, .75 * k + .25, 8.8 * k, z * k, Math.PI / 2); }
+      for (const x of [-.8 * k, front]) {
+        for (const z of [-span / 2, span / 2]) { for (const o of [0, .5 * k]) kit.beam([x + o, 0, z], [x + o, top, z], .2 * k, '#4d5768'); for (let y = 0; y < top; y += 2 * k) kit.beam([x, y, z], [x + .5 * k, y + 2 * k, z], .09 * k, '#4d5768'); }
+        for (const o of [0, .7 * k]) kit.beam([x, top + o, -span / 2], [x, top + o, span / 2], .2 * k, '#4d5768');
+        for (let z = -span / 2; z < span / 2 - .1; z += 3 * k) kit.beam([x, top, z], [x, top + .7 * k, Math.min(z + 3 * k, span / 2)], .09 * k, '#4d5768');
+      }
+      for (const z of [-span / 2, span / 2]) kit.beam([-.8 * k, top, z], [front, top, z], .2 * k, '#4d5768');
+      for (const side of [-1, 1]) for (let i = 0; i < 6; i++) kit.box(1.3 * k, .62 * k, 1.45 * k, 3 * k, (13 - i * .68) * k, side * (span / 2 - 1.1 * k), i % 2 ? '#222a37' : '#2c3646');
+      for (const [z, w, h] of [[-6, 6, .48], [0, 3.1, .78], [6, 6, .48]]) kit.box(2.6, h, w * k, depth - .3, STAGE_TOP + h / 2, z * k, '#252b34');
+    } else {
+      // A stage seen from all sides: four hanging screens over the middle.
+      kit.box(11, .5, 11, 0, 21.5, 0, '#4d5768');
+      for (let i = 0; i < 4; i++) { const turn = i * Math.PI / 2; screen(12, 6, Math.sin(turn) * 6.2, 17.5, Math.cos(turn) * 6.2, turn); }
+      for (const x of [-5, 5]) for (const z of [-5, 5]) kit.beam([x, 21.5, z], [x, 60, z], .08, '#4d5768');
+    }
+    for (let i = 0; i < 9; i++) {
+      const at = stage.back ? [front, top - .6 * k, (i / 8 - .5) * span * .86] : [Math.cos(i * Math.PI * 2 / 9) * front, 20.6, Math.sin(i * Math.PI * 2 / 9) * front];
+      kit.box(.5 * k, .6 * k, .5 * k, ...at, '#1b2433');
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(.24 * k, 10, 7), new THREE.MeshBasicMaterial({ color: i % 2 ? '#d2b5ff' : '#a8d8ff' })); lens.position.set(at[0] + .2, at[1] - .35 * k, at[2]); dress.add(lens);
+      world.lights.push(at);
+    }
+    world.performers = [-7, -3.5, 0, 3.5, 7].map((z, i) => {
+      const figure = createPerformer(THREE, i), turn = i * Math.PI * 2 / 5;
+      figure.position.set(...(stage.back ? [depth, STAGE_TOP + (i === 2 ? .78 : .48), z * k] : [Math.cos(turn) * 4, STAGE_TOP, Math.sin(turn) * 4])); figure.rotation.y = stage.back ? Math.PI / 2 : Math.PI / 2 - turn;
+      figure.userData.base = figure.position.clone(); figure.userData.turn = figure.rotation.y; dress.add(figure); return figure;
+    });
+    kit.build(dress, { metalness: .25, roughness: .55 }); solids.build(group); world.dress = dress;
+    // Beams exist in every layout but only show in Concert mode. No strobing.
+    world.rig = new THREE.Group(); world.rig.visible = false; dress.add(world.rig);
+    world.beams = world.lights.map((at, i) => {
+      const color = ['#70f1de', '#b287ff', '#659cff', '#7bf3e5', '#ca8be9', '#54cce3', '#a2d6ff', '#a99dff', '#6bdfd2'][i];
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(3.6 * k, 1, 16, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .075, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })); world.rig.add(cone);
+      let spot = null; if (i % 3 === 0) { spot = new THREE.SpotLight(color, 3.1, 90 * k, .27, .75, 1); spot.position.set(...at); world.rig.add(spot, spot.target); }
+      const reach = stage.runway && i % 3 === 1 ? dress.worldToLocal(vec(stage.runway.focus[0], STAGE_TOP, stage.runway.focus[1])) : null;
+      return { cone, spot, from: vec(...at), to: reach || world.performers[i % 5].userData.base.clone() };
+    });
+    for (const [z, color] of [[-7, '#9778ff'], [7, '#68dbc8']]) { const wash = new THREE.PointLight(color, 1.7, 34 * k, 1); wash.position.set(depth + 3, 6 * k, z * k); world.rig.add(wash); }
+  }
+
+  function buildShell(world, model) {
+    const { size, group } = world, { venue } = model, footprint = hull([...venue.sections.flatMap(section => section.polygon), ...model.layout.stage.outline]), middle = centroid(footprint);
+    const grow = scale => footprint.map(p => [middle[0] + (p[0] - middle[0]) * scale, middle[1] + (p[1] - middle[1]) * scale]);
+    slab(grow(1.1), -.12, .3, '#152237', group); slab(grow(1.05), -.06, .1, '#25364d', group); slab(grow(.99), -.01, .06, '#1c2b40', group);
+    for (const scale of [1.06, 1.1]) edge(grow(scale), .02, '#5f7391', group);
+    // The roof and walls only appear from inside, so the overview stays open.
+    const shell = world.shell = new THREE.Group(); shell.visible = false; group.add(shell);
+    const cx = size.x + size.w / 2, cz = size.z + size.h / 2, ribs = new Boxes(), flat = color => new THREE.MeshStandardMaterial({ color, roughness: 1, side: THREE.DoubleSide });
+    if (venue.look.roof === 'dome') {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2), flat('#2b3850')); dome.scale.set(size.w * .56, 80, size.h * .58); dome.position.set(cx, 0, cz); shell.add(dome);
+      const at = (turn, up) => [cx + Math.cos(turn) * Math.sin(up) * size.w * .55, Math.cos(up) * 78, cz + Math.sin(turn) * Math.sin(up) * size.h * .57];
+      for (let i = 0; i < 28; i++) for (let j = 1; j < 8; j++) { const turn = i * Math.PI / 14, up = j * Math.PI / 16; ribs.beam(at(turn, up), at(turn, up + Math.PI / 16), .7, '#66758f'); if (j % 2) ribs.beam(at(turn, up), at(turn + Math.PI / 14, up), .5, '#66758f'); }
+    } else {
+      const w = size.w * 1.04, d = size.h * 1.08, top = 33, add = (bw, bh, bd, x, y, z, color) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), flat(color)); mesh.position.set(x, y, z); shell.add(mesh); };
+      add(w, 1, d, cx, top, cz, '#2a3448'); for (const side of [-1, 1]) { add(1, top, d, cx + side * w / 2, top / 2, cz, '#3a465e'); add(w, top, 1, cx, top / 2, cz + side * d / 2, '#3a465e'); }
+      for (let i = 0; i <= 10; i++) { const x = cx - w / 2 + w * i / 10, z = cz - d / 2 + d * i / 10; ribs.beam([x, 30, cz - d / 2], [x, 30, cz + d / 2], .3, '#8b95a6'); ribs.beam([cx - w / 2, 30.6, z], [cx + w / 2, 30.6, z], .25, '#8b95a6'); }
+    }
+    ribs.build(shell, { metalness: .3 });
+  }
+
+  function buildWorld(model) {
+    const world = { model, group: new THREE.Group(), labels: new THREE.Group(), pads: [], size: bounds(model, .02) };
+    world.scale = Math.max(world.size.w, world.size.h) / 100;
+    buildShell(world, model); buildSeating(world, model); buildStage(world, model);
+    for (const section of model.open) { const at = section.tierInfo ? pointIn(section, .5, .6) : section.centre; world.labels.add(badge(section.short, at[0], (section.tierInfo ? heightAt(section, .6) : 1.4) + 1.9 * world.scale, at[1], (section.tierInfo ? 3.6 : 5.6) * Math.min(1.8, world.scale * .85))); }
+    const { main } = model.layout.stage; world.labels.add(badge('STAGE', main[0], 5.2 * world.scale, main[1], 7 * world.scale));
+    world.group.add(world.labels); return world;
+  }
+  function dispose(world) {
+    world.group.traverse(item => { item.geometry?.dispose(); for (const material of [item.material].flat()) if (material) { material.map?.dispose(); material.dispose(); } item.dispose?.(); });
+    world.group.removeFromParent();
+  }
+
+  /* ---------- State ---------- */
+
+  let world = null, active = false, onScreen = true, disposed = false, lost = false, raf = 0, frames = 0, last = 0, dirty = true;
+  const state = { mode: 'orbit', section: null, compared: [], u: .5, v: .5, eye: 1.2, people: true, show: false, paused: reduced.matches, facing: 'stage' };
+  const orbit = { az: Math.PI * .75, el: .75, zoom: 1 }, look = { yaw: 0, pitch: 0, fov: 55 };
+  let move = null;
+  const pose = { at: vec(0, 60, 60), to: vec(0, -1, -1).normalize(), fov: 42 };
+
+  const crowdGroup = new THREE.Group(), near = []; scene.add(crowdGroup);
+  let farPeople = null, sticks = null, crowdKey = '';
+  const crowd = window.createHumanCrowd(THREE, crowdGroup, near, () => eye());
+  const farShape = (() => { const body = new THREE.CylinderGeometry(.17, .22, .95, 5, 1, true).toNonIndexed(), head = new THREE.SphereGeometry(.135, 5, 4).toNonIndexed(); body.translate(0, .72, 0); head.translate(0, 1.36, 0); const shape = new THREE.BufferGeometry(); for (const name of ['position', 'normal']) { const a = body.attributes[name].array, b = head.attributes[name].array, joined = new Float32Array(a.length + b.length); joined.set(a); joined.set(b, a.length); shape.setAttribute(name, new THREE.BufferAttribute(joined, 3)); } return shape; })();
+
+  // An outline, a pin and a column of light. They mark a section, never a seat.
+  const marker = new THREE.Group(), overlay = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false, fog: false }); scene.add(marker);
+
+  const eyeAt = (section, u, v, height) => { const at = pointIn(section, u, v); return vec(at[0], heightAt(section, v) + height + (section.tierInfo ? 0 : .1), at[1]); };
+  const eye = () => state.section ? eyeAt(state.section, state.u, state.v, state.eye) : vec(0, 40, 0);
+  const lookTarget = (model, facing) => { const { stage } = model.layout, at = facing === 'runway' && stage.runway ? stage.runway.focus : stage.main; return vec(at[0], 3.6, at[1]); };
+  const centre = () => vec(world.size.x + world.size.w / 2, 2, world.size.z + world.size.h / 2);
+
+  function goal() {
+    if (state.mode === 'pov' && state.section) {
+      const at = eye(), direct = lookTarget(world.model, state.facing).sub(at).normalize(), yaw = Math.atan2(direct.x, direct.z) + look.yaw, pitch = Math.max(-1.2, Math.min(1.2, Math.asin(direct.y) + look.pitch));
+      return { at, to: vec(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)), fov: look.fov };
+    }
+    const fov = 42, vertical = fov * Math.PI / 360, across = Math.atan(Math.tan(vertical) * camera.aspect);
+    const far = Math.max(world.size.w * .5 / Math.tan(across), world.size.h * .47 / Math.tan(vertical)) * 1.06 / orbit.zoom;
+    const from = vec(Math.sin(orbit.az) * Math.cos(orbit.el), Math.sin(orbit.el), Math.cos(orbit.az) * Math.cos(orbit.el));
+    return { at: centre().addScaledVector(from, far), to: from.clone().negate(), fov };
+  }
+  // Every camera change travels from the current pose, unless motion is reduced.
+  function travel(duration = 1100) { move = reduced.matches || !active ? null : { at: pose.at.clone(), to: pose.to.clone(), fov: pose.fov, start: 0, duration }; kick(); }
+
+  function tint() {
+    if (!world) return;
+    const inside = state.mode === 'pov', id = state.section?.id, dim = new THREE.Color('#18233a'), color = new THREE.Color(), { layout, byId } = world.model;
+    const paint = (item, fallback) => {
+      const section = byId.get(item.zone);
+      if (section.closed) return color.set('#27344d');
+      if (inside) return color.set(fallback);
+      color.set(item.front ? layout.categories[section.front.category].color : colourOf(world.model, section));
+      return id && id !== item.zone && !state.compared.includes(item.zone) ? color.lerp(dim, .42) : color;
+    };
+    const fill = (mesh, fallback) => { mesh.userData.items.forEach((item, i) => mesh.setColorAt(i, paint(item, fallback))); mesh.instanceColor.needsUpdate = true; };
+    fill(world.risers, '#5c687a'); fill(world.seats[0], world.model.venue.look.seat); fill(world.seats[1], world.model.venue.look.seat);
+    for (const pad of world.pads) pad.material.color.copy(paint({ zone: pad.userData.zone }, inside ? '#33415c' : null));
+  }
+
+  function mark() {
+    for (const part of [...marker.children]) { part.geometry.dispose(); part.material.dispose(); marker.remove(part); }
+    const section = state.section; marker.visible = Boolean(section) && state.mode !== 'pov'; if (!marker.visible) return;
+    const s = Math.max(1, world.scale), n = section.outward, along = section.polygon.map(p => p[0] * n[0] + p[1] * n[1]), low = Math.min(...along), high = Math.max(...along);
+    const corners = section.polygon.map((p, i) => vec(p[0], heightAt(section, (along[i] - low) / (high - low || 1)) + .5, p[1]));
+    for (const [radius, color, order] of [[.42, '#141031', 20], [.24, '#ffffff', 21]]) corners.forEach((a, i) => {
+      const b = corners[(i + 1) % corners.length], length = a.distanceTo(b); if (length < .01) return;
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(radius * s, radius * s, length + radius * s, 6), overlay(color)); bar.position.copy(a).add(b).multiplyScalar(.5); bar.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize()); bar.renderOrder = order; marker.add(bar);
+    });
+    const y = heightAt(section, .5), pin = new THREE.Mesh(new THREE.ConeGeometry(1.4 * s, 3.4 * s, 20), overlay('#ffffff')); pin.rotation.x = Math.PI; pin.position.set(section.centre[0], y + 4.6 * s, section.centre[1]); pin.renderOrder = 22;
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(s, 2 * s, 36 * s, 24, 1, true), new THREE.MeshBasicMaterial({ color: '#bca9ff', transparent: true, opacity: .28, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); beacon.position.set(section.centre[0], y + 18 * s, section.centre[1]);
+    marker.add(pin, beacon);
+  }
+
+  function clearFar() { for (const item of [farPeople, sticks]) if (item) { item.removeFromParent(); if (item === sticks) item.geometry.dispose(); item.material.dispose(); item.dispose?.(); } farPeople = sticks = null; }
+  // Detailed people sit close to the camera. The rest are simple shapes, up to a limit.
+  function fillCrowd() {
+    const visible = state.people && (state.mode === 'pov' || state.show); crowdGroup.visible = visible; if (farPeople) farPeople.visible = visible; if (sticks) sticks.visible = visible;
+    if (!visible) return;
+    const inside = state.mode === 'pov' && state.section, key = [world.model.layout.id, state.show, inside ? [state.section.id, state.u, state.v, state.eye].join() : ''].join('|'); if (key === crowdKey) return; crowdKey = key;
+    const from = eye(), ranked = world.people.map(person => ({ person, d: Math.hypot(person.point.x - from.x, person.point.z - from.z) }));
+    if (inside) ranked.sort((a, b) => a.d - b.d);
+    const close = inside ? ranked.filter(item => item.d > .9 && item.d < 26).slice(0, LIMITS.near) : [], rest = inside ? ranked.filter(item => item.d > .9).slice(close.length) : ranked, step = Math.max(1, rest.length / LIMITS.far);
+    near.splice(0, near.length, ...close.map(item => item.person)); crowd.rebuild(state.show ? 'show' : 'normal', world.model.layout.theme === 'exhorizon');
+    clearFar();
+    const shown = Array.from({ length: Math.floor(rest.length / step) }, (_, i) => rest[Math.floor(i * step)].person), clothes = ['#43536d', '#b17a61', '#777c96', '#d9cfc0', '#576b78', '#8e6f8b', '#bac4c0', '#2f3a4b'], color = new THREE.Color();
+    farPeople = new THREE.InstancedMesh(farShape, new THREE.MeshStandardMaterial({ roughness: .95 }), Math.max(1, shown.length)); farPeople.frustumCulled = false; farPeople.count = shown.length;
+    const points = new Float32Array(shown.length * 3);
+    shown.forEach((person, i) => { const raised = person.standing || state.show; temp.position.copy(person.point); if (!raised) temp.position.y -= .22; temp.rotation.set(0, person.angle, 0); temp.scale.set(1, .92 + person.hash / 600, 1); temp.updateMatrix(); farPeople.setMatrixAt(i, temp.matrix); farPeople.setColorAt(i, color.set(clothes[(person.hash + i) % 8])); points.set([person.point.x + .2, person.point.y + 1.75, person.point.z], i * 3); });
+    scene.add(farPeople);
+    if (state.show) { const cloud = new THREE.BufferGeometry(); cloud.setAttribute('position', new THREE.BufferAttribute(points, 3)); sticks = new THREE.Points(cloud, new THREE.PointsMaterial({ color: '#cfeaff', size: .38 * Math.max(1, world.scale * .8), transparent: true, opacity: .85, depthWrite: false, blending: THREE.AdditiveBlending })); sticks.frustumCulled = false; scene.add(sticks); }
+  }
+
+  let showTime = 0, painted = -1000;
+  function mood() {
+    if (!world) return; const on = state.show;
+    house.intensity = on ? .11 : .72; house.color.set(on ? '#8294bf' : '#ffffff'); house.groundColor.set(on ? '#101b2b' : '#e1e1e1'); sun.intensity = on ? .055 : .34;
+    scene.fog = on ? new THREE.FogExp2('#07111e', .0038 / world.scale) : null; renderer.setClearColor(on ? 0x060d18 : state.mode === 'pov' ? 0x101b2b : 0x0c1525);
+    world.rig.visible = on; paintScreen(world.art.getContext('2d'), 1024, 448, showTime, on, world.theme); world.screen.map.needsUpdate = true; perform(0);
+  }
+  function perform(now) {
+    const t = showTime;
+    for (const [i, beam] of world.beams.entries()) {
+      const end = beam.to.clone(); end.x += Math.sin(t * .32 + i) * .6; end.z += Math.sin(t * .43 + i * 1.7) * .9; const length = beam.from.distanceTo(end);
+      beam.cone.position.copy(beam.from).add(end).multiplyScalar(.5); beam.cone.quaternion.setFromUnitVectors(UP, beam.from.clone().sub(end).normalize()); beam.cone.scale.set(1, length, 1); beam.spot?.target.position.copy(end);
+    }
+    world.performers.forEach((figure, i) => { figure.rotation.y = figure.userData.turn + (state.show ? Math.sin(t * .65 + i) * .065 : 0); figure.userData.arms.forEach((arm, j) => { arm.rotation.x = state.show ? Math.sin(t * .85 + i + j) * .1 : 0; arm.rotation.z = state.show ? (j ? -1 : 1) * (.06 + Math.max(0, Math.sin(t * .45 + i)) * .12) : 0; }); });
+    if (state.show && now - painted > 120) { painted = now; paintScreen(world.art.getContext('2d'), 1024, 448, t, true, world.theme); world.screen.map.needsUpdate = true; }
+  }
+
+  /* ---------- Drawing: only when something changes ---------- */
+
+  const awake = () => active && onScreen && !document.hidden && !lost && !disposed && world;
+  const animating = () => Boolean(move) || (state.show && !state.paused);
+  function kick() { dirty = true; if (!raf && awake()) { last = 0; raf = requestAnimationFrame(draw); } }
+  let slow = 0;
+  function draw(now) {
+    raf = 0; if (!awake()) return;
+    const gap = last ? Math.min(100, now - last) : 16; last = now;
+    // If frames stay slow, draw fewer pixels rather than stutter.
+    slow = gap > 45 && animating() ? slow + 1 : Math.max(0, slow - 1); if (slow > 25 && ratio > 1) { ratio = Math.max(1, ratio - .25); slow = 0; renderer.setPixelRatio(ratio); fit(); }
+    const end = goal();
+    if (move) {
+      move.start ||= now; const k = Math.min(1, (now - move.start) / move.duration), ease = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
+      pose.at.lerpVectors(move.at, end.at, ease); pose.to.lerpVectors(move.to, end.to, ease); if (pose.to.lengthSq() < .0001) pose.to.copy(end.to); pose.to.normalize(); pose.fov = move.fov + (end.fov - move.fov) * ease; if (k === 1) move = null;
+    } else { pose.at.copy(end.at); pose.to.copy(end.to); pose.fov = end.fov; }
+    if (state.show && !state.paused) { showTime += gap / 1000; perform(now); crowd.tick(now); }
+    world.shell.visible = state.mode === 'pov' && !move; world.labels.visible = state.mode !== 'pov';
+    camera.position.copy(pose.at); camera.up.copy(UP); camera.lookAt(pose.at.clone().add(pose.to)); if (Math.abs(camera.fov - pose.fov) > .001) { camera.fov = pose.fov; camera.updateProjectionMatrix(); }
+    renderer.render(scene, camera); frames++; dirty = false;
+    if (state.mode === 'pov') onLook([pose.at.x, pose.at.z], [pose.to.x, pose.to.z]);
+    if (animating() || dirty) raf = requestAnimationFrame(draw);
+  }
+  function fit() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); kick(); }
+
+  const sizes = new ResizeObserver(fit); sizes.observe(canvas);
+  new IntersectionObserver(entries => { onScreen = entries.at(-1).isIntersecting; if (onScreen) kick(); }).observe(canvas);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
+  canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); lost = true; onLost(); });
+  canvas.addEventListener('webglcontextrestored', () => { lost = false; crowdKey = ''; onRestored(); kick(); });
+
+  /* ---------- Mouse and touch ---------- */
+
+  const pointers = new Map(); let pinch = 0, travelled = 0;
+  function turn(dx, dy) {
+    move = null;
+    if (state.mode === 'pov') { look.yaw -= dx; look.pitch = Math.max(-.65, Math.min(.65, look.pitch + dy * .8)); }
+    else { orbit.az -= dx * 1.4; orbit.el = Math.max(.34, Math.min(1.5, orbit.el + dy * 1.2)); }
+    kick();
+  }
+  function zoomBy(factor) { move = null; if (state.mode === 'pov') look.fov = Math.max(30, Math.min(85, look.fov / factor)); else orbit.zoom = Math.max(.6, Math.min(3.2, orbit.zoom * factor)); kick(); }
+  canvas.addEventListener('pointerdown', event => { pointers.set(event.pointerId, [event.clientX, event.clientY]); if (pointers.size === 1) travelled = 0; pinch = 0; if (event.pointerType === 'mouse') canvas.setPointerCapture(event.pointerId); });
+  canvas.addEventListener('pointermove', event => {
+    const before = pointers.get(event.pointerId); if (!before) return; const now = [event.clientX, event.clientY], dx = now[0] - before[0], dy = now[1] - before[1]; pointers.set(event.pointerId, now); travelled += Math.abs(dx) + Math.abs(dy);
+    if (pointers.size > 1) { const [a, b] = [...pointers.values()], gap = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoomBy(gap / pinch); pinch = gap; return; }
+    if (travelled > 5) turn(dx * .004, dy * .004);
+  });
+  canvas.addEventListener('pointerup', event => {
+    const single = pointers.size === 1; pointers.delete(event.pointerId); pinch = 0; if (!single || travelled > 5 || state.mode === 'pov' || !world) return;
+    const box = canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1), camera);
+    const hit = ray.intersectObjects([world.risers, ...world.pads])[0]; if (!hit) return;
+    const id = hit.object.userData.zone || world.risers.userData.items[hit.instanceId].zone; if (!world.model.byId.get(id).closed) onPick(id);
+  });
+  for (const name of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(name, event => { pointers.delete(event.pointerId); pinch = 0; });
+  // A plain wheel scrolls the page. Ctrl, Command or a trackpad pinch zooms.
+  canvas.addEventListener('wheel', event => { if (!event.ctrlKey && !event.metaKey) return; event.preventDefault(); zoomBy(Math.exp(-event.deltaY * .005)); }, { passive: false });
+
+  /* ---------- Still previews for the comparison ---------- */
+
+  const stills = new Map();
+  function still(model, section, eyeHeight) {
+    const id = [model.layout.id, section.id, eyeHeight.toFixed(2)].join('|'); if (stills.has(id)) return stills.get(id); if (lost) return null;
+    const own = world?.model.layout.id === model.layout.id, view = own ? world : buildWorld(model), before = world, show = state.show, hidden = [crowdGroup, marker, farPeople, sticks].filter(Boolean).map(item => [item, item.visible]);
+    const w = 480, h = 300, target = new THREE.WebGLRenderTarget(w, h), shot = new THREE.PerspectiveCamera(58, w / h, .1, 1200), mode = state.mode, chosen = state.section;
+    if (!own) { before.group.visible = false; scene.add(view.group); }
+    world = view; state.show = false; state.mode = 'pov'; state.section = null; tint(); mood();
+    hidden.forEach(([item]) => { item.visible = false; }); view.labels.visible = false; const shell = view.shell.visible; view.shell.visible = true;
+    shot.position.copy(eyeAt(section, .5, .5, eyeHeight)); shot.lookAt(lookTarget(model, 'stage')); renderer.setRenderTarget(target); renderer.render(scene, shot);
+    const pixels = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(target, 0, 0, w, h, pixels); renderer.setRenderTarget(null); target.dispose();
+    const flat = document.createElement('canvas'); flat.width = w; flat.height = h; const c = flat.getContext('2d'), image = c.createImageData(w, h); for (let y = 0; y < h; y++) image.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); c.putImageData(image, 0, 0);
+    view.shell.visible = shell; state.show = show; state.mode = mode; state.section = chosen; world = before; if (!own) { dispose(view); before.group.visible = true; }
+    hidden.forEach(([item, value]) => { item.visible = value; }); tint(); mood(); kick();
+    const url = flat.toDataURL('image/jpeg', .82); stills.set(id, url); return url;
+  }
+
+  function facingAz(section) {
+    const f = world.model.layout.stage.facing, n = section.outward, across = [-f[1], f[0]], side = n[0] * across[0] + n[1] * across[1] >= 0 ? 1 : -1;
+    // Look across the arena at the section, keeping the stage in the picture.
+    const straight = Math.abs(n[0] * f[0] + n[1] * f[1]) > .75, d = straight ? [-n[0] * .45 + across[0] * .9 * -side, -n[1] * .45 + across[1] * .9 * -side] : [-n[0] + f[0] * .55, -n[1] + f[1] * .55]; return Math.atan2(d[0], d[1]);
+  }
+
+  return {
+    setModel(model) { if (world) dispose(world); world = buildWorld(model); scene.add(world.group); state.section = null; crowdKey = ''; clearFar(); near.length = 0; crowd.rebuild('normal'); orbit.az = Math.PI * .75; orbit.el = .75; orbit.zoom = 1; move = null; mark(); tint(); mood(); fillCrowd(); fit(); },
+    // Changes only what differs, so a posture change does not redraw the arena.
+    set(next) {
+      const before = { ...state }; Object.assign(state, next); if (!world) return;
+      if (state.mode === 'pov' && !state.section) state.mode = 'orbit';
+      const place = ['mode', 'section', 'facing', 'u', 'v', 'eye'].some(name => before[name] !== state[name]), repaint = place || before.compared !== state.compared;
+      if (before.mode !== state.mode || before.section !== state.section || before.facing !== state.facing) { look.yaw = look.pitch = 0; if (before.mode !== state.mode) look.fov = 55; if (state.mode === 'orbit' && state.section && before.section !== state.section) { orbit.az = facingAz(state.section); orbit.el = .8; orbit.zoom = 1; } travel(before.mode === state.mode ? 850 : 1300); }
+      if (repaint) { mark(); tint(); } if (place || before.show !== state.show) mood(); fillCrowd(); crowd.setPaused(state.paused); kick();
+    },
+    overview() { orbit.zoom = 1; orbit.el = .75; orbit.az = state.section ? facingAz(state.section) : Math.PI * .75; travel(); },
+    face() { look.yaw = look.pitch = 0; look.fov = 55; travel(600); },
+    activate(on) { active = on; if (on) fit(); else if (raf) { cancelAnimationFrame(raf); raf = 0; } },
+    turn, zoomBy, still, stats: () => ({ frames, running: Boolean(raf), ratio, moving: Boolean(move), yaw: look.yaw, mode: state.mode, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, memory: { ...renderer.info.memory } })
+  };
+}

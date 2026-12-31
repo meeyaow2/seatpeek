@@ -1,0 +1,38 @@
+{
+ "id": "national-centre-stage",
+ "name": "Example centre stage",
+ "shortName": "Example centre stage",
+ "dateLabel": "Illustrative, not a real event",
+ "summary": "A made-up stage in the middle of the floor, seen from all sides. The floor is left empty, because floor areas change with every event.",
+ "stage": {
+  "outline": [[12.56,3.36],[9.19,9.19],[3.36,12.56],[-3.36,12.56],[-9.19,9.19],[-12.56,3.36],[-12.56,-3.36],[-9.19,-9.19],[-3.36,-12.56],[3.36,-12.56],[9.19,-9.19],[12.56,-3.36]],
+  "back": null,
+  "main": [0,0],
+  "facing": [1,0],
+  "inRound": true,
+  "runway": null
+ },
+ "venue": "national-stadium",
+ "kind": "illustrative",
+ "theme": "generic",
+ "date": null,
+ "currency": "S$",
+ "categoryStatus": "unknown",
+ "categoryNote": "This is not a real event, so there are no ticket categories or prices.",
+ "priceNote": "",
+ "categories": {},
+ "areas": [],
+ "sections": {},
+ "closed": [],
+ "inferred": [],
+ "soundDesk": null,
+ "areaNote": "",
+ "sources": [
+  {
+   "id": "seatpeek-illustration",
+   "title": "Stage drawn by Seatpeek. No organiser’s plan was available to check it against.",
+   "checked": "2026-12-31",
+   "supports": "Nothing about a real event. Use it only to compare angles and height."
+  }
+ ]
+}
