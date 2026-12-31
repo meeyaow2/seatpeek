@@ -74,6 +74,7 @@ h1{font-size:26px;line-height:1.15;letter-spacing:-.03em;font-weight:700}
 .category-chips{display:flex;flex-wrap:wrap;gap:8px;padding:0;list-style:none}
 .category-chips:empty,.source-status:empty{display:none}
 .category-chips li{display:flex;align-items:center;gap:8px;padding:4px 10px;border:1px solid var(--line-strong);border-radius:6px;color:var(--ink);font-weight:600;font-size:14px}
+.category-chips .unverified{border-style:dashed;border-color:#e6c98a;color:#f3dcaa}
 .swatch{flex:none;width:14px;height:14px;border-radius:4px;background:var(--swatch)}
 .source-status{color:var(--muted);font-size:14px}
 .legend{padding:12px 16px;border-top:1px solid var(--line)}

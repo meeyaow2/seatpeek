@@ -67,7 +67,7 @@ Additional earlier section data and reference images are retained with the expor
 
 ## Accuracy and playback limits
 
-This is an illustrative prototype, not an official venue map or measured seat-view service. The supplied EXhOrizon seating reference informs section outlines and categories. CAT 5 and CAT 6 are marked as restricted view, as on that plan. Individual chair positions, row counts, dimensions, audience placement and sightlines are estimated.
+This is an illustrative prototype, not an official venue map or measured seat-view service. The supplied EXhOrizon seating reference informs section outlines and categories. Section categories are unverified readings of that low-resolution image. For sections 208, 209, 214, 215, 218, 224, 227, 228, 233 and 234, the number and category are inferred from colours and section order. The plan's legend lists CAT 5 and CAT 6 as restricted view. Individual chair positions, row counts, dimensions, audience placement and sightlines are estimated.
 
 Ticket row and seat numbers are preserved as entered, but the map currently locates the **section**, not the exact chair. Height-based views are approximate and should not be used as verified obstruction predictions.
 
