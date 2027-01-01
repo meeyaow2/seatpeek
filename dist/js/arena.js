@@ -66,12 +66,12 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     const list = polygon.map(p => vec(p[0], y, p[1])); if (closed) list.push(list[0]);
     parent.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(list), new THREE.LineBasicMaterial({ color })));
   }
-  function badge(text, x, y, z, width) {
+  function badge(text, x, y, z, zone) {
     const face = document.createElement('canvas'); face.width = 192; face.height = 84; const c = face.getContext('2d');
     c.fillStyle = 'rgba(11,20,36,.9)'; c.beginPath(); c.roundRect(3, 3, 186, 78, 20); c.fill();
     c.fillStyle = '#fff'; c.font = `700 ${text.length > 4 ? 44 : 57}px Arial`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 96, 45);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(face), depthWrite: false, fog: false }));
-    sprite.position.set(x, y, z); sprite.scale.set(width, width * .4375, 1); return sprite;
+    sprite.position.set(x, y, z); Object.assign(sprite.userData, { zone, width: text === 'STAGE' ? 56 : text.length > 4 ? 46 : 36 }); return sprite;
   }
   function hull(list) {
     const p = [...list].sort((a, b) => a[0] - b[0] || a[1] - b[1]), cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -219,8 +219,8 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     const world = { model, group: new THREE.Group(), labels: new THREE.Group(), pads: [], size: bounds(model, .02) };
     world.scale = Math.max(world.size.w, world.size.h) / 100;
     buildShell(world, model); buildSeating(world, model); buildStage(world, model);
-    for (const section of model.open) { const at = section.tierInfo ? pointIn(section, .5, .6) : section.centre; world.labels.add(badge(section.short, at[0], (section.tierInfo ? heightAt(section, .6) : 1.4) + 1.9 * world.scale, at[1], (section.tierInfo ? 3.6 : 5.6) * Math.min(1.8, world.scale * .85))); }
-    const { main } = model.layout.stage; world.labels.add(badge('STAGE', main[0], 5.2 * world.scale, main[1], 7 * world.scale));
+    for (const section of model.open) { const at = section.tierInfo ? pointIn(section, .5, .6) : section.centre; world.labels.add(badge(section.short, at[0], (section.tierInfo ? heightAt(section, .6) : 1.4) + 1.9 * world.scale, at[1], section.id)); }
+    const { main } = model.layout.stage; world.labels.add(badge('STAGE', main[0], 5.2 * world.scale, main[1], null));
     world.group.add(world.labels); return world;
   }
   function dispose(world) {
@@ -310,6 +310,20 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     if (state.show) { const cloud = new THREE.BufferGeometry(); cloud.setAttribute('position', new THREE.BufferAttribute(points, 3)); sticks = new THREE.Points(cloud, new THREE.PointsMaterial({ color: '#cfeaff', size: .38 * Math.max(1, world.scale * .8), transparent: true, opacity: .85, depthWrite: false, blending: THREE.AdditiveBlending })); sticks.frustumCulled = false; scene.add(sticks); }
   }
 
+  // Number labels keep one readable size on screen. Where two would touch, the nearer one shows,
+  // and the chosen and compared sections always do. Zooming in makes room for the rest.
+  const spot = new THREE.Vector3();
+  function placeLabels() {
+    const w = canvas.clientWidth, h = canvas.clientHeight, placed = [], half = Math.tan(camera.fov * Math.PI / 360); camera.updateMatrixWorld();
+    const rank = zone => zone === null ? 1 : zone === state.section?.id ? 0 : state.compared.includes(zone) ? 2 : 3;
+    const list = world.labels.children.map(sprite => { spot.copy(sprite.position).applyMatrix4(camera.matrixWorldInverse); const depth = -spot.z; spot.applyMatrix4(camera.projectionMatrix); return { sprite, depth, x: (spot.x + 1) * w / 2, y: (1 - spot.y) * h / 2, rank: rank(sprite.userData.zone) }; });
+    for (const { sprite, depth, x, y, rank } of list.sort((a, b) => a.rank - b.rank || a.depth - b.depth)) {
+      const width = sprite.userData.width, a = width / 2 + 1, b = width * .4375 / 2 + 1, show = depth > 0 && (rank === 0 || !placed.some(other => Math.abs(x - other.x) < a + other.a && Math.abs(y - other.y) < b + other.b));
+      sprite.visible = show; if (!show) continue; placed.push({ x, y, a, b });
+      const size = width * 2 * half * depth / h; sprite.scale.set(size, size * .4375, 1); sprite.material.depthTest = rank !== 0; sprite.renderOrder = rank === 0 ? 30 : 1;
+    }
+  }
+
   let showTime = 0, painted = -1000;
   function mood() {
     if (!world) return; const on = state.show;
@@ -346,6 +360,7 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     if (state.show && !state.paused) { showTime += gap / 1000; perform(now); crowd.tick(now); }
     world.shell.visible = state.mode === 'pov' && !move; world.labels.visible = state.mode !== 'pov';
     camera.position.copy(pose.at); camera.up.copy(UP); camera.lookAt(pose.at.clone().add(pose.to)); if (Math.abs(camera.fov - pose.fov) > .001) { camera.fov = pose.fov; camera.updateProjectionMatrix(); }
+    if (world.labels.visible) placeLabels();
     renderer.render(scene, camera); frames++; dirty = false;
     if (state.mode === 'pov') onLook([pose.at.x, pose.at.z], [pose.to.x, pose.to.z]);
     if (animating() || dirty) raf = requestAnimationFrame(draw);
@@ -421,6 +436,6 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     overview() { orbit.zoom = 1; orbit.el = .75; orbit.az = state.section ? facingAz(state.section) : Math.PI * .75; travel(); },
     face() { look.yaw = look.pitch = 0; look.fov = 55; travel(600); },
     activate(on) { active = on; if (on) fit(); else if (raf) { cancelAnimationFrame(raf); raf = 0; } },
-    turn, zoomBy, still, stats: () => ({ frames, running: Boolean(raf), ratio, moving: Boolean(move), yaw: look.yaw, mode: state.mode, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, memory: { ...renderer.info.memory } })
+    turn, zoomBy, still, stats: () => ({ frames, running: Boolean(raf), ratio, moving: Boolean(move), yaw: look.yaw, mode: state.mode, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, memory: { ...renderer.info.memory }, labels: world ? world.labels.children.filter(label => label.visible).map(label => label.userData.zone) : [] })
   };
 }

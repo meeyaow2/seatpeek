@@ -3,8 +3,10 @@
 
 export const MAX_COMPARE = 3;
 export const NOT_PROVIDED = 'Not provided';
+export const MAYBE_RESTRICTED = 'May be restricted view — inferred from the supplied plan; confirm with the organiser.';
 const STORE_KEY = 'seatpeek.v1';
 const VIEWS = ['orbit', 'plan', 'pov'];
+const LINK_KEYS = ['venue', 'layout', 'zone', 'view', 'compare'];
 
 /* ---------- Geometry ---------- */
 
@@ -70,6 +72,13 @@ export function areaGroups(model) {
   return groups;
 }
 
+// The year comes first, so a narrow picker never cuts it off.
+export const isPast = (layout, today) => layout.kind === 'event' && layout.date < today;
+export function layoutTitle(layout, today) {
+  return layout.kind === 'event' ? `${layout.date.slice(0, 4)}${isPast(layout, today) ? ' (past)' : ''} · ${layout.name}` : `Illustrative layout · ${layout.name}`;
+}
+export const layoutTag = layout => layout.kind === 'event' ? `${layout.shortName} ${layout.date.slice(0, 4)}` : layout.shortName;
+
 /* ---------- What a section is like ----------
    No source gives a reliable scale, so nothing here returns a distance or an angle in numbers. */
 
@@ -104,7 +113,7 @@ export function describe(model, section) {
   const categories = [section.front && { ...layout.categories[section.front.category], part: 'front part' }, section.category && { ...layout.categories[section.category], part: section.front ? 'rest of the section' : '' }].filter(Boolean);
   const label = category => category.part && categories.length > 1 ? `${category.name} (${category.part})` : category.name;
   const restricted = categories.some(category => category.restricted);
-  const inferred = layout.inferred.includes(section.id);
+  const inferred = layout.inferred.includes(section.id), sure = layout.categoryStatus === 'documented', may = text => sure ? text : `May be ${text}`;
   const floor = section.tier === 'floor';
 
   const pros = [], cons = [];
@@ -117,7 +126,7 @@ export function describe(model, section) {
   if (band === 'wide') cons.push('An angled view, so part of the stage set may be hidden.');
   if (band === 'side') cons.push('A side-on view. The set, screens or speakers may hide part of the stage.');
   if (band === 'behind') cons.push('Behind or beside the stage in this layout. It may not be sold, or may see very little.');
-  if (restricted) cons.push('Sold as restricted view on the event plan.');
+  if (restricted) cons.push(sure ? 'Sold as restricted view on the event plan.' : MAYBE_RESTRICTED);
 
   return {
     tier: floor ? (section.kind === 'standing' ? 'Floor, standing' : 'Floor, seated') : section.tierInfo.name,
@@ -125,10 +134,10 @@ export function describe(model, section) {
     mainStage: `${near[mainThird]} ${mainThird === 0 ? 'to' : 'from'} the main stage`,
     runway: stage.runway ? `${near[runwayThird]} ${runwayThird === 0 ? 'to' : 'from'} the ${stage.runway.name}` : 'No runway in this layout',
     viewing, band,
-    restricted, restrictedNote: restricted ? 'Listed as restricted view on the event plan.' : layout.kind === 'event' ? 'None listed on the plan. That does not guarantee a clear view.' : 'No information. This is not a real event.',
+    restricted, restrictedNote: restricted ? sure ? 'Listed as restricted view on the event plan.' : MAYBE_RESTRICTED : layout.kind === 'event' ? sure ? 'None listed on the plan. That does not guarantee a clear view.' : 'None seen in our unverified reading of the plan. Confirm with the organiser.' : 'No information. This is not a real event.',
     categories: categories.map(category => ({ ...category, label: label(category) })),
-    ticket: categories.length ? categories.map(label).join(', ') : NOT_PROVIDED,
-    price: categories.length && categories.every(category => Number.isFinite(category.price)) ? categories.map(category => `${layout.currency}${category.price}${categories.length > 1 ? ` (${category.part})` : ''}`).join(', ') : NOT_PROVIDED,
+    sure, ticket: categories.length ? may(categories.map(label).join(', ')) : NOT_PROVIDED,
+    price: categories.length && categories.every(category => Number.isFinite(category.price)) ? categories.map(category => `${layout.currency}${category.price}${categories.length > 1 ? ` (${category.part})` : ''}`).join(', ') + (sure ? '' : categories.length > 1 ? ', if these categories are right' : ', if this category is right') : NOT_PROVIDED,
     status: layout.categoryStatus, inferred,
     pros, cons
   };
@@ -171,6 +180,8 @@ export const validHeight = value => /^\d+$/.test(String(value)) && Number(value)
 export const validTicketNumber = wholeNumber;
 
 // Links from before venues existed have a "zone" but no "layout". They open the original event.
+// A link decides the whole comparison, even when that is "none". Only the bare address
+// returns null, which means: use what this visitor saved.
 export function parseLink(search, index) {
   const q = new URLSearchParams(search), notices = [];
   let layout = index.layouts.find(item => item.id === q.get('layout'));
@@ -189,7 +200,7 @@ export function parseLink(search, index) {
   const part = value => ['0.15', '0.5', '0.85'].includes(value) ? value : '0.5';
   return {
     layout: layout.id, zone, notices,
-    compare: q.has('compare') ? known.slice(0, MAX_COMPARE) : null,
+    compare: [...q.keys()].some(key => LINK_KEYS.includes(key)) ? known.slice(0, MAX_COMPARE) : null,
     view: VIEWS.includes(q.get('view')) ? q.get('view') : 'orbit',
     eye: ['seated', 'standing'].includes(q.get('eye')) ? q.get('eye') : null,
     height: validHeight(q.get('height')) ? Number(q.get('height')) : 165,
@@ -210,7 +221,7 @@ export function buildLink(state) {
   q.set('crowd', state.crowd);
   if (state.section && state.standing) { q.set('depth', state.depth); q.set('side', state.side); }
   else if (state.section) { if (state.row) q.set('row', state.row); if (state.seat) q.set('seat', state.seat); }
-  if (state.compare.length) q.set('compare', state.compare.join(','));
+  q.set('compare', state.compare.join(','));
   // Colons and commas are safe in a query and keep the link readable.
   return '?' + q.toString().replace(/%3A/g, ':').replace(/%2C/g, ',');
 }

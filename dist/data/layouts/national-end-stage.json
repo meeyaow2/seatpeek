@@ -1,7 +1,7 @@
 {
  "id": "national-end-stage",
- "name": "Example end stage",
- "shortName": "Example end stage",
+ "name": "End stage",
+ "shortName": "Illustrative end stage",
  "dateLabel": "Illustrative, not a real event",
  "summary": "A made-up stage at the open end of the bowl, with a runway to a small platform. The floor is left empty, because floor areas change with every event.",
  "stage": {

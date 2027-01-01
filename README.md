@@ -11,7 +11,7 @@ A concert seating explorer for two moments: comparing sections before buying a t
 - Venue and event-layout picker. Permanent seating and event stages are separate data files.
 - Side-by-side comparison of up to three sections, from the same or different layouts, with an illustrative picture of each and plain trade-offs. There is no "best seat" score.
 - Saved sections, kept on the visitor's device.
-- Links that restore the venue, layout, section, view and comparison. Links from the first version still open.
+- Links that restore the venue, layout, section, view and comparison. A link always shows the comparison it was sent with, never the recipient's saved one, which stays stored and can be brought back. Links from the first version still open.
 - 3D overview, 2D seating plan and section view, with a small map showing where the camera is and looks.
 - Section finder with optional row and seat notes, viewer height, seated or standing eye level, and people on or off.
 - Normal and Concert modes. Motion can be paused and starts paused when the device asks for reduced motion.
@@ -84,13 +84,13 @@ No application code needs to change.
 
 1. For a new venue, add `dist/data/venues/<id>.json` with `tiers` (rows, base height, rise), `sections` (`id`, `tier`, `outward` direction, `polygon` in plan units), `facts`, `sources` and `look`.
 2. For each event, add `dist/data/layouts/<id>.json` with the `venue`, `stage` (outline, `main` point, `facing`, optional `runway`), floor `areas`, `closed` sections, ticket `categories` and `sources`.
-3. List both in `dist/data/index.json`, then run `npm run check`.
+3. List both in `dist/data/index.json`, with the same `name`, `kind` and `date` as the layout file. The picker adds the year, "past" or "Illustrative layout" itself. Then run `npm run check`.
 
 Rules for the data:
 
 - Mark each fact `verified`, `approximate` or `unknown`, and give every source a link or file, a check date and what it supports.
 - Leave out what no source gives. The page then says "Not provided".
-- Set `categoryStatus` to `documented` only when the plan prints the category clearly, otherwise `unverified`. List sections whose number or category was worked out from context in `inferred`.
+- Set `categoryStatus` to `documented` only when the plan prints the category clearly, otherwise `unverified`, which words categories, prices and restricted views as possible rather than certain. List sections whose number or category was worked out from context in `inferred`.
 - Use `"kind": "illustrative"` for a made-up stage. It must not contain categories or prices.
 
 ## Accuracy and limits

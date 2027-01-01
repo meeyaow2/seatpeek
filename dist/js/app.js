@@ -54,7 +54,7 @@ function store() { if (!storage || !m.save(storage, { favourites: state.favourit
 
 function fillPickers() {
   $('venue').replaceChildren(...index.venues.map(venue => new Option(venue.name, venue.id, false, venue.id === model.venue.id)));
-  $('layout').replaceChildren(...index.layouts.filter(layout => layout.venue === model.venue.id).map(layout => new Option(layout.name, layout.id, false, layout.id === model.layout.id)));
+  $('layout').replaceChildren(...index.layouts.filter(layout => layout.venue === model.venue.id).map(layout => new Option(title(layout), layout.id, false, layout.id === model.layout.id)));
 }
 
 let request = 0;
@@ -71,7 +71,7 @@ async function openLayout(id, { announce = true } = {}) {
     fillPickers(); plan.setModel(model); if (arena) arena.setModel(model);
     if (state.view === 'pov' && !state.section) state.view = 'orbit';
     render(); renderAccuracy();
-    if (announce) toast(before && !state.section ? `${model.layout.name}. ${sameVenue ? `Section ${before} is not in this layout, so pick another.` : `Pick a section at the ${model.venue.name}.`}` : `Showing ${model.layout.name}, ${model.venue.name}.`);
+    if (announce) toast(before && !state.section ? `${title(model.layout)}. ${sameVenue ? `Section ${before} is not in this layout, so pick another.` : `Pick a section at the ${model.venue.name}.`}` : `Showing ${title(model.layout)}, ${model.venue.name}.`);
     return true;
   } catch {
     if (turn !== request) return false;
@@ -137,9 +137,9 @@ function renderScene() {
   $('viewer').classList.toggle('showing-view', pov);
   $('pov-controls').hidden = !pov; $('face-runway').hidden = !stage.runway;
   $('eyeheight').value = state.eye; $('people').checked = state.people;
-  setText('scene-label', pov ? `Illustrative view from ${section.kind === 'tier' ? 'the middle of ' : ''}${section.name}${standing(section) ? `, ${depthName()} of the pen` : section.kind === 'seated' ? ', middle of the block' : ''}` : model.layout.kind === 'illustrative' ? 'Example layout, not a real event · not to scale' : 'Illustrative model · not to scale');
-  setText('gesture', state.view === 'plan' || !live ? `${touch ? 'Tap' : 'Click'} a section${touch ? ' · Pinch to zoom' : ''}` : pov ? 'Drag to look around' : `Drag to turn · ${touch ? 'Pinch' : 'Ctrl + scroll'} to zoom · ${touch ? 'Tap' : 'Click'} a section`);
-  $('scene').setAttribute('aria-label', `${model.venue.name}, ${model.layout.name}. ${pov ? `Illustrative view from ${section.name}` : state.view === 'plan' ? 'Seating plan' : '3D overview'}`);
+  setText('scene-label', pov ? `Illustrative view from ${section.kind === 'tier' ? 'the middle of ' : ''}${section.name}${standing(section) ? `, ${depthName()} of the pen` : section.kind === 'seated' ? ', middle of the block' : ''}` : model.layout.kind === 'illustrative' ? 'Illustrative layout, not a real event · not to scale' : 'Illustrative model · not to scale');
+  setText('gesture', state.view === 'plan' || !live ? `${touch ? 'Tap' : 'Click'} a section${model.venue.sections.length > 100 ? ' · Zoom in for more numbers' : touch ? ' · Pinch to zoom' : ''}` : pov ? 'Drag to look around' : `Drag to turn · ${touch ? 'Pinch' : 'Ctrl + scroll'} to zoom · ${touch ? 'Tap' : 'Click'} a section`);
+  $('scene').setAttribute('aria-label', `${model.venue.name}, ${title(model.layout)}. ${pov ? `Illustrative view from ${section.name}` : state.view === 'plan' ? 'Seating plan' : '3D overview'}`);
   $('pause-motion').hidden = !(live && state.crowd === 'show'); setText('pause-motion', state.paused ? 'Resume motion' : 'Pause motion');
   $('mini').hidden = !(pov && live);
   if (pov && live && mini?.key !== `${model.layout.id}:${section.id}`) { mini = miniMap(model, section); mini.key = `${model.layout.id}:${section.id}`; $('mini-map').replaceChildren(mini); }
@@ -169,7 +169,7 @@ function renderSelection() {
   const note = section && (standing(section) ? '' : [state.row && `Row ${state.row}`, state.seat && `Seat ${state.seat}`].filter(Boolean).join(', '));
   setText('selecteddetail', section ? `${facts.tier}. ${facts.viewing}.` : 'Pick a section on the map, or use the section finder.');
   setText('ticket-note', note ? `Your ticket note: ${note}. It does not change the map or the view.` : '');
-  $('selection-categories').replaceChildren(...(section ? [statusChip(facts), ...facts.categories.map(category => make('li', {}, swatch(category.color), `${category.label} · ${model.layout.currency}${category.price}`)), facts.restricted ? make('li', { class: 'warn' }, 'Restricted view') : null, facts.categories.length ? null : make('li', {}, 'Category and price: not provided')].filter(Boolean) : []));
+  $('selection-categories').replaceChildren(...(section ? [statusChip(facts), ...facts.categories.map(category => make('li', {}, swatch(category.color), `${category.label} · ${model.layout.currency}${category.price}`)), facts.restricted ? make('li', { class: 'warn' }, facts.sure ? 'Restricted view' : 'May be restricted view') : null, facts.categories.length ? null : make('li', {}, 'Category and price: not provided')].filter(Boolean) : []));
   setText('source-status', !section ? '' : [facts.inferred ? model.layout.inferredNote : model.layout.categoryNote, section.kind !== 'tier' ? model.layout.areaNote : ''].filter(Boolean).join(' '));
   $('selection-actions').hidden = !section; if (!section) return;
   const key = m.keyFor(model.layout.id, section.id), compared = state.compare.includes(key), kept = state.favourites.includes(key);
@@ -184,11 +184,12 @@ function renderLegend() {
   setText('legend-title', categories.length ? `Ticket categories${layout.categoryStatus === 'unverified' ? ' (unverified)' : ''}` : 'Seating rings');
   $('legend-list').replaceChildren(...(categories.length ? categories.map(category => make('li', {}, swatch(category.color), `${category.name} · ${layout.currency}${category.price}${category.restricted ? ' · restricted' : ''}`)) : venue.tiers.map(tier => make('li', {}, swatch(colourOf(model, model.sections.find(section => section.tier === tier.id))), tier.name))));
   setText('legend-note', [layout.categoryNote, layout.priceNote, layout.closed.length ? layout.closedNote : ''].filter(Boolean).join(' '));
-  const label = { event: layout.date && layout.date < today() ? 'Past event' : 'Event plan', illustrative: 'Illustrative layout' }[layout.kind];
+  const label = { event: m.isPast(layout, today()) ? 'Past event' : 'Event plan', illustrative: 'Illustrative layout' }[layout.kind];
   setText('layout-kind', label); $('layout-kind').className = `kind ${layout.kind}`;
   setText('layout-summary', [layout.kind === 'event' ? layout.dateLabel.replace(', past event', '') : 'Not a real event', layout.summary].join('. '));
 }
 const today = () => new Date().toLocaleDateString('en-CA');
+const title = layout => m.layoutTitle(layout, today());
 
 function renderFinder() {
   const groups = m.areaGroups(model); if (!groups.some(group => group.id === state.group)) state.group = groups[0].id;
@@ -216,7 +217,7 @@ function renderSetup() {
 
 const shortName = key => { const { layout, section } = m.parseKey(key), item = models.get(layout)?.byId.get(section); return item ? item.kind === 'tier' ? section : item.name : section; };
 
-function setCompare(list, message) { state.compare = list; state.choosing = null; state.linked = false; store(); render(); if (message) toast(message); }
+function setCompare(list, message) { state.compare = list; state.choosing = null; state.linked = false; $('compare-mine').hidden = true; store(); render(); if (message) toast(message); }
 function toggleCompare() {
   const key = m.keyFor(model.layout.id, state.section.id), name = state.section.name;
   if (state.replacing) {
@@ -229,6 +230,7 @@ function toggleCompare() {
   setCompare(list, `${name} added. ${list.length} of ${m.MAX_COMPARE} sections.`);
 }
 
+const tag = id => models.has(id) ? m.layoutTag(models.get(id).layout) : '';
 let drawnTray = '';
 function renderTray() {
   const tray = $('tray'), items = state.compare; tray.hidden = !items.length;
@@ -241,7 +243,7 @@ function renderTray() {
   }
   const several = new Set(items.map(key => m.parseKey(key).layout)).size > 1;
   tray.replaceChildren(make('p', { class: 'tray-title' }, state.replacing ? `Pick a section to swap in for ${shortName(state.replacing)}` : `Comparing ${items.length} of ${m.MAX_COMPARE}`),
-    make('div', { class: 'tray-items' }, ...items.map(key => { const chip = make('button', { type: 'button', class: 'tray-chip', onclick: () => { setCompare(items.filter(item => item !== key), `${shortName(key)} removed.`); ($('tray').querySelector('button') || $('add-compare')).focus({ preventScroll: true }); } }, `${shortName(key)} `, several ? make('small', {}, models.get(m.parseKey(key).layout)?.layout.shortName || '') : null, make('span', { class: 'sr-only' }, ', remove from comparison'), make('span', { 'aria-hidden': 'true' }, '×')); return chip; })),
+    make('div', { class: 'tray-items' }, ...items.map(key => { const chip = make('button', { type: 'button', class: 'tray-chip', onclick: () => { setCompare(items.filter(item => item !== key), `${shortName(key)} removed.`); ($('tray').querySelector('button') || $('add-compare')).focus({ preventScroll: true }); } }, `${shortName(key)} `, several ? make('small', {}, tag(m.parseKey(key).layout)) : null, make('span', { class: 'sr-only' }, ', remove from comparison'), make('span', { 'aria-hidden': 'true' }, '×')); return chip; })),
     state.replacing ? make('button', { type: 'button', class: 'text-button', onclick: () => { state.replacing = null; render(); } }, 'Cancel') : make('button', { type: 'button', class: 'tray-go', id: 'tray-go', onclick: showCompare }, items.length > 1 ? 'See comparison' : 'See details'));
 }
 function showCompare() { $('compare').scrollIntoView({ block: 'start', behavior: state.paused ? 'auto' : 'smooth' }); $('compare-heading').focus({ preventScroll: true }); }
@@ -272,11 +274,11 @@ function compareCard({ key, model: its, section }) {
   const view = make('figure', { class: 'preview', 'data-key': key }, make('div', { class: 'preview-image' }, miniMap(its, section)), make('figcaption', {}, `Illustrative. From the middle of the ${section.kind === 'tier' ? 'section' : section.kind === 'standing' ? 'pen' : 'block'}, facing the main stage.`));
   const points = (title, list, kind) => make('div', { class: `points ${kind}` }, make('h4', {}, title), list.length ? make('ul', {}, ...list.map(text => make('li', {}, text))) : make('p', {}, 'Nothing stands out from the data we have.'));
   return make('li', { class: 'compare-card' },
-    make('div', { class: 'card-head' }, make('h3', {}, section.name), make('p', {}, layout.name), make('p', { class: 'card-venue' }, `${venue.name}${layout.kind === 'illustrative' ? ' · not a real event' : ''}`)),
+    make('div', { class: 'card-head' }, make('h3', {}, section.name), make('p', { class: 'card-event' }, title(layout)), make('p', { class: 'card-venue' }, `${venue.name}${layout.kind === 'illustrative' ? ' · not a real event' : ''}`)),
     view,
     make('dl', {},
-      line('Seating', facts.tier, facts.height), line('Main stage', facts.mainStage), line('Runway', facts.runway), line('Viewing angle', facts.viewing, 'Estimated from the plan'),
-      line('Restricted view', facts.restrictedNote), line('Ticket category', facts.ticket, status), line('Price', facts.price, facts.price === m.NOT_PROVIDED ? '' : 'Printed on the plan, not a live price')),
+      line('Seating', facts.tier, facts.height), line('Main stage', facts.mainStage), line('Runway', facts.runway), line('Viewing angle', facts.viewing, layout.kind === 'event' ? 'Estimated from the plan' : 'Estimated from Seatpeek’s drawing'),
+      line('Restricted view', facts.restrictedNote), line('Ticket category', facts.ticket, status), line('Price', facts.price, facts.price === m.NOT_PROVIDED ? '' : facts.sure ? 'Printed on the plan, not a live price' : 'Category price on the plan, not a live price')),
     points('In its favour', facts.pros, 'pros'), points('Worth knowing', facts.cons, 'cons'),
     make('div', { class: 'card-actions' },
       make('button', { type: 'button', class: 'card-action', 'aria-label': `${threeState === 'failed' ? 'Show on plan' : 'Open view'}: ${section.name}`, onclick: () => openKey(key, 'pov') }, threeState === 'failed' ? 'Show on plan' : 'Open view'),
@@ -312,7 +314,7 @@ async function openKey(key, view) {
 async function renderFavourites() {
   const items = state.favourites; $('favourites-empty').hidden = items.length > 0;
   await Promise.allSettled([...new Set(items.map(key => m.parseKey(key).layout))].filter(id => index.layouts.some(item => item.id === id)).map(loadModel)); if (items !== state.favourites) return;
-  $('favourites').replaceChildren(...items.map(key => { const { layout } = m.parseKey(key), name = models.get(layout)?.byId.get(m.parseKey(key).section)?.name || `Section ${shortName(key)}`; return make('li', {}, make('button', { type: 'button', class: 'saved-open', onclick: () => openKey(key) }, make('strong', {}, name), make('small', {}, models.get(layout)?.layout.shortName || 'Layout not available')), make('button', { type: 'button', class: 'saved-remove', 'aria-label': `Remove ${name} from saved sections`, onclick: () => { state.favourites = items.filter(item => item !== key); store(); render(); toast(`${name} is no longer saved.`); $('saved-heading').focus({ preventScroll: true }); } }, '×')); }));
+  $('favourites').replaceChildren(...items.map(key => { const { layout } = m.parseKey(key), name = models.get(layout)?.byId.get(m.parseKey(key).section)?.name || `Section ${shortName(key)}`; return make('li', {}, make('button', { type: 'button', class: 'saved-open', onclick: () => openKey(key) }, make('strong', {}, name), make('small', {}, tag(layout) || 'Layout not available')), make('button', { type: 'button', class: 'saved-remove', 'aria-label': `Remove ${name} from saved sections`, onclick: () => { state.favourites = items.filter(item => item !== key); store(); render(); toast(`${name} is no longer saved.`); $('saved-heading').focus({ preventScroll: true }); } }, '×')); }));
 }
 
 /* ---------- Sources and accuracy, from the data files ---------- */
@@ -323,7 +325,7 @@ function renderAccuracy() {
   const sources = list => make('ul', { class: 'sources' }, ...list.map(source => make('li', {}, source.url || source.file ? make('a', { href: source.url || source.file, target: '_blank', rel: 'noopener' }, source.title) : source.title, make('small', {}, `Checked ${new Date(source.checked).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}. ${source.supports}`))));
   $('accuracy').replaceChildren(
     make('h3', {}, venue.name), make('p', {}, venue.address), make('dl', { class: 'facts' }, make('div', {}, make('dt', {}, 'Map and heights'), make('dd', {}, chip(venue.geometry.status), venue.geometry.note)), ...venue.facts.map(fact => make('div', {}, make('dt', {}, fact.label), make('dd', {}, chip(fact.status), fact.value)))), sources(venue.sources),
-    make('h3', {}, layout.name), make('p', {}, [layout.categoryNote, layout.priceNote, layout.areaNote].filter(Boolean).join(' ')),
+    make('h3', {}, title(layout)), make('p', {}, [layout.categoryNote, layout.priceNote, layout.areaNote].filter(Boolean).join(' ')),
     ...(layout.inferred.length ? [make('p', {}, `For ${layout.inferred.join(', ')}, the number and category are inferred from colours and section order, not confirmed.`)] : []), sources(layout.sources));
   $('exo-notes').hidden = layout.theme !== 'exhorizon';
 }
@@ -386,7 +388,11 @@ async function start() {
   try { index = await read('index.json'); } catch { $('viewer').classList.add('empty'); $('load-error').hidden = false; $('load-retry').onclick = start; return; }
   const link = m.parseLink(location.search, index); $('viewer').classList.remove('empty');
   Object.assign(state, { height: link.height, people: link.people, crowd: link.crowd, depth: link.depth, side: link.side });
-  if (link.compare) { state.compare = link.compare; state.linked = true; }
+  if (link.compare) {
+    state.compare = link.compare; state.linked = saved.compare.join() !== link.compare.join();
+    // The visitor's own comparison stays stored, and one press brings it back.
+    if (state.linked && saved.compare.length) { $('compare-mine').hidden = false; $('compare-mine').onclick = () => setCompare(saved.compare.filter(key => index.layouts.some(item => item.id === m.parseKey(key).layout)), 'Your saved comparison is back.'); }
+  }
   state.compare = state.compare.filter(key => index.layouts.some(item => item.id === m.parseKey(key).layout));
   await Promise.allSettled([...new Set(state.compare.map(key => m.parseKey(key).layout))].map(loadModel));
   // Set the view after the layout, so a link to a section view does not load twice.

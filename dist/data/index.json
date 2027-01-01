@@ -17,26 +17,34 @@
   {
    "id": "exhorizon-2026",
    "venue": "singapore-indoor-stadium",
-   "name": "EXO PLANET #6 · EXhOrizon, 26 July 2026",
-   "file": "layouts/exhorizon-2026.json"
+   "name": "EXO PLANET #6 · EXhOrizon",
+   "file": "layouts/exhorizon-2026.json",
+   "kind": "event",
+   "date": "2026-07-26"
   },
   {
    "id": "super-show-9-2022",
    "venue": "singapore-indoor-stadium",
-   "name": "SUPER SHOW 9, 3 September 2022 (past event)",
-   "file": "layouts/super-show-9-2022.json"
+   "name": "SUPER JUNIOR · SUPER SHOW 9",
+   "file": "layouts/super-show-9-2022.json",
+   "kind": "event",
+   "date": "2022-09-03"
   },
   {
    "id": "national-end-stage",
    "venue": "national-stadium",
-   "name": "Example end stage (illustrative)",
-   "file": "layouts/national-end-stage.json"
+   "name": "End stage",
+   "file": "layouts/national-end-stage.json",
+   "kind": "illustrative",
+   "date": null
   },
   {
    "id": "national-centre-stage",
    "venue": "national-stadium",
-   "name": "Example centre stage (illustrative)",
-   "file": "layouts/national-centre-stage.json"
+   "name": "Centre stage",
+   "file": "layouts/national-centre-stage.json",
+   "kind": "illustrative",
+   "date": null
   }
  ]
 }

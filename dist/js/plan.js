@@ -44,8 +44,8 @@ function drawing(model, small) {
   for (const section of model.sections) {
     const xs = section.polygon.map(p => p[0]), zs = section.polygon.map(p => p[1]);
     const width = Math.max(...xs) - Math.min(...xs), height = Math.max(...zs) - Math.min(...zs), text = section.short, turn = width < height * .55;
-    const room = (turn ? height : width) * (section.kind === 'tier' ? .82 : .6), font = Math.min(size.w * (section.kind === 'tier' ? .021 : .03), room / (text.length * .6), (turn ? width : height) * .8, slim(section) * .46);
-    group.append(el('text', { x: section.centre[0], y: section.centre[1], 'font-size': font.toFixed(2), class: `plan-label${section.closed ? ' closed' : ''}`, 'data-label': section.id, ...(turn && { transform: `rotate(-90 ${section.centre[0]} ${section.centre[1]})` }) }, text));
+    const room = (turn ? height : width) * (section.kind === 'tier' ? .82 : .6), fits = Math.min(room / (text.length * .6), (turn ? width : height) * .8, slim(section) * .46);
+    group.append(el('text', { x: section.centre[0], y: section.centre[1], 'data-fits': fits.toFixed(2), class: `plan-label${section.closed ? ' closed' : ''}`, 'data-label': section.id, ...(turn && { transform: `rotate(-90 ${section.centre[0]} ${section.centre[1]})` }) }, text));
   }
   const { main, facing } = layout.stage;
   group.append(el('text', { x: main[0], y: main[1], class: 'plan-stage-label', 'font-size': size.w * .022, ...(!layout.stage.inRound && Math.abs(facing[0]) > .5 && { transform: `rotate(-90 ${main[0]} ${main[1]})` }) }, 'STAGE'));
@@ -58,17 +58,30 @@ export function createPlan(container, { onPick }) {
   container.append(svg);
   let model, size, zoom = 1, at = [0, 0], moved = false;
   const pointers = new Map(); let pinch = 0;
+  // Numbers keep a readable size on screen. Where two would touch, one waits
+  // until the plan is zoomed in. The selected section is always labelled.
+  const label = () => {
+    const perPixel = unit(); if (!Number.isFinite(perPixel) || !perPixel) return;
+    const rank = text => text.classList.contains('selected') ? 0 : text.classList.contains('lit') ? 1 : 2, placed = [];
+    for (const text of [...svg.querySelectorAll('.plan-label')].sort((a, b) => rank(a) - rank(b))) {
+      const chosen = rank(text) < 2, section = model.byId.get(text.dataset.label), target = (section.kind === 'tier' ? 12 : 15) * perPixel, font = chosen ? target : Math.max(9 * perPixel, Math.min(target, +text.dataset.fits));
+      const turned = text.hasAttribute('transform'), long = text.textContent.length * font * .62, w = (turned ? font : long) / 2, h = (turned ? long : font) / 2, [x, y] = section.centre, gap = 1.5 * perPixel, box = [x - w - gap, y - h, x + w + gap, y + h];
+      const show = rank(text) === 0 || !placed.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
+      text.style.display = show ? '' : 'none'; if (show) { text.setAttribute('font-size', font.toFixed(2)); placed.push(box); }
+    }
+  };
+  new ResizeObserver(() => size && label()).observe(container);
   const frame = () => {
     const w = size.w / zoom, h = size.h / zoom, limit = [(size.w - w) / 2, (size.h - h) / 2];
     at = at.map((value, i) => Math.max(-limit[i], Math.min(limit[i], value)));
     svg.setAttribute('viewBox', [size.x + limit[0] + at[0], size.z + limit[1] + at[1], w, h].map(value => value.toFixed(2)).join(' '));
     // At normal zoom a vertical swipe scrolls the page. A zoomed plan takes the gesture instead.
     container.style.touchAction = zoom > 1.02 ? 'none' : 'pan-y';
-    container.classList.toggle('zoomed', zoom > 1.02);
+    container.classList.toggle('zoomed', zoom > 1.02); label();
   };
   const zoomBy = factor => { zoom = Math.max(1, Math.min(6, zoom * factor)); frame(); };
   const pan = (dx, dz) => { at = [at[0] + dx, at[1] + dz]; frame(); };
-  const unit = () => Math.max(size.w / zoom / container.clientWidth, size.h / zoom / container.clientHeight);
+  const unit = () => { const box = svg.getBoundingClientRect(); return Math.max(size.w / zoom / box.width, size.h / zoom / box.height); };
 
   container.addEventListener('pointerdown', event => { pointers.set(event.pointerId, [event.clientX, event.clientY]); if (pointers.size === 1) moved = false; pinch = 0; });
   container.addEventListener('pointermove', event => {
@@ -93,9 +106,10 @@ export function createPlan(container, { onPick }) {
         shape.classList.toggle('selected', shape.dataset.zone === selected);
         shape.classList.toggle('compared', compared.includes(shape.dataset.zone));
       }
-      for (const label of svg.querySelectorAll('.plan-label')) label.classList.toggle('lit', label.dataset.label === selected || compared.includes(label.dataset.label));
+      for (const text of svg.querySelectorAll('.plan-label')) { text.classList.toggle('selected', text.dataset.label === selected); text.classList.toggle('lit', text.dataset.label === selected || compared.includes(text.dataset.label)); }
       const top = svg.querySelector('.plan-section.selected'), stage = svg.querySelector('.plan-stage');
       if (top) stage.before(top);
+      label();
     },
     zoomBy, pan: (x, z) => pan(x * size.w * .08 / zoom, z * size.h * .08 / zoom),
     reset() { zoom = 1; at = [0, 0]; frame(); }

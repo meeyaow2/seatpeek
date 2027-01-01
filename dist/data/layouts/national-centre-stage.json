@@ -1,7 +1,7 @@
 {
  "id": "national-centre-stage",
- "name": "Example centre stage",
- "shortName": "Example centre stage",
+ "name": "Centre stage",
+ "shortName": "Illustrative centre stage",
  "dateLabel": "Illustrative, not a real event",
  "summary": "A made-up stage in the middle of the floor, seen from all sides. The floor is left empty, because floor areas change with every event.",
  "stage": {

@@ -43,8 +43,9 @@ test('viewing sides are given as the viewer faces the stage', () => {
 });
 
 test('prices show only where the plan gives them', () => {
-  assert.equal(m.describe(exo, exo.byId.get('214')).price, 'S$348');
-  assert.equal(m.describe(exo, exo.byId.get('211')).price, 'S$388 (front part), S$348 (rest of the section)');
+  assert.equal(m.describe(exo, exo.byId.get('214')).price, 'S$348, if this category is right');
+  assert.equal(m.describe(show9, show9.byId.get('330')).price, 'S$198');
+  assert.equal(m.describe(exo, exo.byId.get('211')).price, 'S$388 (front part), S$348 (rest of the section), if these categories are right');
   assert.equal(m.describe(end, end.byId.get('112')).price, 'Not provided');
 });
 
@@ -79,7 +80,7 @@ test('links from the first version of Seatpeek still open', () => {
   const link = m.parseLink('?zone=330&view=plan&eye=standing&height=150&people=0&crowd=show&row=3&seat=12', index);
   assert.equal(link.layout, 'exhorizon-2026'); assert.equal(link.zone, '330'); assert.equal(link.view, 'plan');
   assert.equal(link.eye, 'standing'); assert.equal(link.height, 150); assert.equal(link.people, false); assert.equal(link.crowd, 'show'); assert.equal(link.row, '3');
-  assert.equal(link.compare, null, 'no comparison in the link, so the saved one is kept'); assert.deepEqual(link.notices, []);
+  assert.deepEqual(link.compare, [], 'an old link has no comparison, whatever the visitor saved'); assert.deepEqual(link.notices, []);
   assert.equal(m.findSection(exo, m.parseLink('?zone=pen%20a&depth=0.15&side=0.85', index).zone).id, 'PA');
   assert.equal(m.parseLink('?crowd=concert', index).crowd, 'show');
 });
@@ -89,4 +90,28 @@ test('damaged links open something sensible and say so', () => {
   assert.equal(link.layout, 'national-end-stage'); assert.equal(link.view, 'orbit'); assert.equal(link.height, 165); assert.equal(link.row, ''); assert.equal(link.depth, '0.5');
   assert.equal(link.compare.length, 3); assert.equal(link.notices.length, 3);
   assert.equal(m.parseLink('?venue=nowhere', index).layout, 'exhorizon-2026');
+});
+
+test('unverified categories are never worded as fact', () => {
+  for (const id of ['208', '234', '308', '334']) {
+    const facts = m.describe(exo, exo.byId.get(id));
+    for (const text of [facts.restrictedNote, facts.cons.at(-1)]) assert.equal(text, 'May be restricted view — inferred from the supplied plan; confirm with the organiser.');
+  }
+  for (const section of exo.open) { const facts = m.describe(exo, section); assert.match(facts.ticket, /^May be /); assert.match(facts.price, /right$/); assert.doesNotMatch([facts.restrictedNote, ...facts.cons].join(), /Sold as|Listed as/); }
+  assert.ok(m.describe(show9, show9.byId.get('209')).cons.includes('Sold as restricted view on the event plan.'), 'a plan that prints it clearly keeps the plain wording');
+});
+
+test('titles lead with the year or say the layout is illustrative', () => {
+  const on = '2026-12-31';
+  assert.equal(m.layoutTitle(exo.layout, on), '2026 (past) · EXO PLANET #6 · EXhOrizon');
+  assert.equal(m.layoutTitle(exo.layout, '2026-07-26'), '2026 · EXO PLANET #6 · EXhOrizon');
+  assert.match(m.layoutTitle(show9.layout, on), /^2022 \(past\)/);
+  for (const item of [end, round]) assert.match(m.layoutTitle(item.layout, on), /^Illustrative layout · /);
+  for (const item of index.layouts) { const { layout } = model(item.id); for (const key of ['name', 'kind', 'date']) assert.equal(item[key], layout[key], `${item.id} ${key}`); }
+});
+
+test('a link always states its comparison, and only the bare address leaves it open', () => {
+  const none = m.buildLink({ ...state, compare: [] }); assert.match(none, /compare=/); assert.deepEqual(m.parseLink(none, index).compare, []);
+  const order = ['national-end-stage:112', 'exhorizon-2026:VIP-W', 'super-show-9-2022:L']; assert.deepEqual(m.parseLink(m.buildLink({ ...state, compare: order }), index).compare, order);
+  assert.equal(m.parseLink('', index).compare, null); assert.equal(m.parseLink('?utm_source=x', index).compare, null);
 });
