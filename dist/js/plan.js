@@ -44,7 +44,7 @@ function drawing(model, small) {
   for (const section of model.sections) {
     const xs = section.polygon.map(p => p[0]), zs = section.polygon.map(p => p[1]);
     const width = Math.max(...xs) - Math.min(...xs), height = Math.max(...zs) - Math.min(...zs), text = section.short, turn = width < height * .55;
-    const room = (turn ? height : width) * (section.kind === 'tier' ? .82 : .6), font = Math.min(size.w * (section.kind === 'tier' ? .021 : .03), room / (text.length * .6), (turn ? width : height) * .8, slim(section) * .72);
+    const room = (turn ? height : width) * (section.kind === 'tier' ? .82 : .6), font = Math.min(size.w * (section.kind === 'tier' ? .021 : .03), room / (text.length * .6), (turn ? width : height) * .8, slim(section) * .46);
     group.append(el('text', { x: section.centre[0], y: section.centre[1], 'font-size': font.toFixed(2), class: `plan-label${section.closed ? ' closed' : ''}`, 'data-label': section.id, ...(turn && { transform: `rotate(-90 ${section.centre[0]} ${section.centre[1]})` }) }, text));
   }
   const { main, facing } = layout.stage;
