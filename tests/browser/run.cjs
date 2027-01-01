@@ -69,25 +69,58 @@ const groups = {
     const live = await open(query); await live.waitForFunction(() => document.querySelectorAll('.preview img').length === 3, null, { timeout: 60000 }); for (const caption of await live.locator('figcaption').allInnerTexts()) assert.match(caption, /^Illustrative 3D view from the middle of the (section|block), facing the main stage/); assert.equal(await live.locator('.preview .mini-map[role=img]').count(), 0);
     const flat = await open(query, {}, page => page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = (get => function (type, ...rest) { return /webgl/.test(type) ? null : get.call(this, type, ...rest); })(HTMLCanvasElement.prototype.getContext); })); await flat.waitForTimeout(2500); for (const caption of await flat.locator('figcaption').allInnerTexts()) assert.equal(caption, 'Section location and viewing direction.'); assert.match(await flat.locator('.preview .mini-map').first().getAttribute('aria-label'), /^Map showing where Section 208 is/); assert.equal(await flat.locator('.preview img').count(), 0);
   },
+  async posture() {
+    const page = await open('?zone=211&view=pov'); await ready(page); const eye = () => page.inputValue('#eyeheight'); assert.equal(await eye(), 'seated', 'seats start seated');
+    const trip = async expected => { for (const mode of ['#crowd-show', '#crowd-normal']) { await page.click(mode); assert.equal(await eye(), expected, `${expected} after ${mode}`); assert.match(await page.evaluate(() => location.search), new RegExp(`eye=${expected}`)); } };
+    await trip('seated'); await page.selectOption('#eyeheight', 'standing'); await trip('standing'); await page.selectOption('#eyeheight', 'seated'); await trip('seated');
+    // The choice holds from seat to seat. A pen has its own, and starts standing.
+    await page.selectOption('#eyeheight', 'standing'); await pick(page, '230'); assert.equal(await eye(), 'standing'); await page.selectOption('#eyeheight', 'seated'); await page.click('#crowd-show'); await pick(page, '212'); assert.equal(await eye(), 'seated', 'Concert mode does not decide for a new section');
+    await pick(page, 'PA'); assert.equal(await eye(), 'standing'); await pick(page, '211'); assert.equal(await eye(), 'seated'); assert.equal(await page.getByLabel('Your posture').count(), 1);
+    for (const eyes of ['standing', 'seated']) for (const zone of ['211', 'PA']) { const shared = await open(`?zone=${zone}&view=pov&eye=${eyes}`); await ready(shared); assert.equal(await shared.inputValue('#eyeheight'), eyes); await shared.click('#crowd-show'); assert.equal(await shared.inputValue('#eyeheight'), eyes, `${eyes} link in ${zone}`); await shared.context().close(); }
+    assert.deepEqual(page.errors, []);
+  },
+  async lowest() {
+    const page = await open('?layout=exhorizon-2026&zone=211&view=pov&eye=standing&compare=exhorizon-2026:211,exhorizon-2026:324'); await ready(page); await settled(page); const stats = () => page.evaluate(() => window.seatpeekStats());
+    await page.selectOption('#quality', 'mid'); await page.click('#soundtrack-tab'); await page.waitForFunction(() => window.players === 1); await page.waitForTimeout(100); await page.click('#soundtrack-play'); await page.click('#playlist-minimise'); await page.evaluate(() => { frame0.id = 'first'; calls.length = 0; });
+    const builds = (await stats()).builds, keep = async step => { assert.equal(await page.inputValue('#eyeheight'), 'standing', step); assert.deepEqual(await page.locator('.compare-card h3').allInnerTexts(), ['Section 211', 'Section 324'], step); assert.deepEqual(await page.evaluate(() => [calls, window.players, document.querySelectorAll('#first').length, document.getElementById('tab-state').textContent]), [[], 1, 1, 'Playing'], step); };
+    for (const level of ['low', 'mid', 'low', 'auto', 'low']) { await page.selectOption('#quality', level); await settled(page); await keep(level); }
+    const low = await stats(); assert.equal(low.builds, builds, 'changing quality rebuilds nothing'); assert.ok(low.ratio <= 1 && low.calls < 80 && low.triangles < 140000, `${low.calls} draws, ${low.triangles} triangles`);
+    // Posture, comparison and facing must not rebuild the arena or the crowd.
+    await page.selectOption('#eyeheight', 'seated'); await page.click('#face-runway'); await settled(page); await page.click('#favourite'); const after = await stats(); assert.equal(after.builds, low.builds); assert.equal(after.crowds, low.crowds, 'the crowd stays'); const painted = after.tints; await page.click('#favourite'); await page.uncheck('#people'); await page.check('#people'); assert.equal((await stats()).tints, painted, 'nothing is repainted');
+    // Still when nothing moves, and when the arena is off screen or hidden.
+    await settled(page); const quiet = (await stats()).frames; await page.waitForTimeout(500); assert.equal((await stats()).frames, quiet); await page.click('#crowd-show'); await page.evaluate(() => document.querySelector('.viewer').scrollIntoView()); await page.waitForTimeout(400); const moving = (await stats()).frames; await page.waitForTimeout(1500); const rate = ((await stats()).frames - moving) / 1.5; assert.ok(rate > 2 && rate < 34, `${rate} frames a second`);
+    await page.evaluate(() => document.querySelector('footer').scrollIntoView()); await page.waitForTimeout(300); const away = (await stats()).frames; await page.waitForTimeout(500); assert.equal((await stats()).frames, away, 'off screen');
+    await page.evaluate(() => { document.querySelector('.viewer').scrollIntoView(); Object.defineProperty(document, 'hidden', { value: true, configurable: true }); }); await page.waitForTimeout(300); const hidden = (await stats()).frames; await page.waitForTimeout(500); assert.equal((await stats()).frames, hidden, 'hidden tab');
+    assert.equal((await stats()).tier, 'low', 'a chosen level never changes by itself'); assert.deepEqual(page.errors, []);
+  },
+  async auto() {
+    // Frames are slowed on purpose. Concert mode is off, so only camera moves are timed.
+    const slow = page => page.addInitScript(() => { const real = requestAnimationFrame.bind(window); window.requestAnimationFrame = call => real(() => setTimeout(() => call(performance.now()), 55)); });
+    const page = await open('?zone=211', phone, slow); await ready(page); const stats = () => page.evaluate(() => window.seatpeekStats()), seen = []; let last = '';
+    for (let i = 0; i < 14; i++) { await page.click(i % 2 ? '#overview' : '#seatview'); await settled(page); const now = await stats(), key = `${now.tier} ${now.ratio}`; if (key !== last) { seen.push(key); last = key; } if (now.tier === 'low') break; }
+    assert.deepEqual(seen.filter(key => !/^mid 1$|^low 1$/.test(key)).length <= 1, true, seen.join()); assert.equal(last, 'low 1', seen.join()); assert.equal((await stats()).builds, 1, 'stepping down rebuilds nothing'); console.log('  auto:', seen.join(' > '));
+    for (let i = 0; i < 2; i++) { await page.click(i % 2 ? '#overview' : '#seatview'); await settled(page); } assert.equal((await stats()).tier, 'low', 'it stays down');
+    await page.selectOption('#quality', 'mid'); await page.click('#seatview'); for (let i = 0; i < 6; i++) { await page.click(i % 2 ? '#seatview' : '#overview'); await settled(page); } assert.equal((await stats()).tier, 'mid', 'a manual choice is respected'); assert.deepEqual(page.errors, []);
+  },
   async quality() {
     const page = await open('?zone=211&view=pov'); await ready(page); await settled(page); const stats = () => page.evaluate(() => window.seatpeekStats());
     await page.selectOption('#quality', 'high'); await settled(page); const high = await stats(); assert.equal(high.tier, 'high'); assert.ok(high.calls < 160 && high.triangles < 1100000, `${high.calls} draws, ${high.triangles} triangles`);
     await page.selectOption('#quality', 'low'); await settled(page); const low = await stats(); assert.ok(low.tier === 'low' && low.triangles < high.triangles / 2, `${low.triangles} at the lowest setting`); assert.equal(await text(page, '#selection'), 'Section 211');
     await page.click('#overview'); await settled(page); assert.ok((await stats()).labels.includes('211'), 'labels stay'); await page.reload(); await ready(page); assert.equal((await stats()).tier, 'low', 'the choice is kept');
     // Auto steps down by itself when frames are slow, which software rendering always is.
-    await page.selectOption('#quality', 'auto'); const before = await stats(); await page.click('#seatview'); await page.click('#crowd-show'); await page.click('#music-close'); await page.evaluate(() => document.getElementById('viewer').scrollIntoView()); await page.waitForFunction(tier => { const now = window.seatpeekStats(); return now.auto && now.tier !== tier; }, before.tier, { timeout: 60000 }); assert.equal(await page.inputValue('#eyeheight'), 'standing', 'the crowd stands, so the view does too');
+    await page.selectOption('#quality', 'auto'); const before = await stats(); await page.click('#seatview'); await page.click('#crowd-show'); await page.click('#music-close'); await page.evaluate(() => document.getElementById('viewer').scrollIntoView()); await page.waitForFunction(tier => { const now = window.seatpeekStats(); return now.auto && now.tier !== tier; }, before.tier, { timeout: 60000 }); assert.equal(await page.inputValue('#eyeheight'), 'seated', 'the crowd stands, the viewer does not');
     await page.click('#crowd-normal'); assert.equal(await page.inputValue('#eyeheight'), 'seated'); assert.deepEqual(page.errors, []);
     // The stadium's top corners once sat outside the roof and saw a blank wall.
     const corner = await open('?view=plan&compare=national-end-stage:606,national-end-stage:645'); await corner.waitForFunction(() => document.querySelectorAll('.preview img').length === 2, null, { timeout: 60000 }); for (const size of await corner.locator('.preview img').evaluateAll(list => list.map(item => item.src.length))) assert.ok(size > 14000, `corner picture ${size}`);
     const handheld = await open('?zone=211', phone); await ready(handheld); assert.equal((await handheld.evaluate(() => window.seatpeekStats())).tier, 'mid', 'phones start lighter');
-    const ahead = await open('?layout=national-end-stage&zone=425&view=pov'); await ready(ahead); await ahead.click('#face-runway'); assert.match(await text(ahead, '#toast'), /straight ahead, in line with the main stage/);
+    const ahead = await open('?layout=national-end-stage&zone=425&view=pov'); await ready(ahead); await ahead.click('#face-runway'); await ahead.waitForFunction(() => document.getElementById('toast').textContent); assert.match(await text(ahead, '#toast'), /straight ahead, in line with the main stage/);
   },
   async venues() {
     const page = await open(); await ready(page);
     assert.match(await text(page, '#legend-title'), /unverified/); assert.match((await page.locator('#layout option').allInnerTexts()).join('|'), /^2026 [\s\S]*\|2022 \(past\)/);
     await pick(page, '208'); assert.match(await text(page, '#selection-categories'), /Inferred, unverified/); assert.match(await text(page, '#source-status'), /not confirmed/);
     await page.selectOption('#layout', 'super-show-9-2022'); await page.waitForFunction(() => /super-show/.test(location.search));
-    assert.match(await text(page, '#toast'), /208 is not in this layout/); assert.equal(await text(page, '#selection'), 'No section selected');
+    await page.waitForFunction(() => document.getElementById('toast').textContent); assert.match(await text(page, '#toast'), /208 is not in this layout/); assert.equal(await text(page, '#selection'), 'No section selected');
     await pick(page, '221'); assert.match(await text(page, '#ticket-error'), /not on sale/);
     await pick(page, '330'); assert.match(await text(page, '#selection-categories'), /From the event plan[\s\S]*CAT 6 · S\$198/);
     await page.selectOption('#layout', 'exhorizon-2026'); await page.waitForFunction(() => /exhorizon/.test(location.search)); assert.equal(await text(page, '#selection'), 'Section 330', 'a shared section stays selected'); await pick(page, '211');
@@ -139,7 +172,7 @@ const groups = {
   },
   async labels() {
     for (const [name, options] of [['phone', { ...phone, viewport: { width: 320, height: 640 } }], ['desktop', desk]]) for (const layout of ['national-end-stage', 'exhorizon-2026']) {
-      const page = await open(`?layout=${layout}&view=plan&zone=${layout[0] === 'n' ? '107A' : '230'}`, options); await page.waitForSelector('.plan-label.selected');
+      const page = await open(`?layout=${layout}&view=plan&zone=${layout[0] === 'n' ? '107A' : '230'}`, options); await page.waitForSelector('.plan-label.selected'); await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); // Numbers are placed just before the first paint.
       const look = () => page.evaluate(() => { const shown = [...document.querySelectorAll('.plan-label')].filter(text => text.style.display !== 'none'), boxes = shown.map(text => text.getBoundingClientRect()); let touching = 0; boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => { if (a.left + 1 < b.right && a.right - 1 > b.left && a.top + 3 < b.bottom && a.bottom - 3 > b.top) touching++; })); return { count: shown.length, touching, small: Math.min(...shown.map(text => text.getAttribute('font-size') * Math.hypot(text.getScreenCTM().a, text.getScreenCTM().b))), chosen: shown.some(text => text.classList.contains('selected')) }; });
       const first = await look(); assert.equal(first.touching, 0, `${name} ${layout}`); assert.ok(first.small >= 8.4, `${name} ${layout} ${first.small}px`); assert.ok(first.chosen);
       for (let i = 0; i < 5; i++) await page.click('#plus'); const near = await look(); assert.ok(near.count >= first.count && near.touching === 0 && near.small >= 8.4, `${name} ${layout} zoomed`); if (name === 'phone' && layout[0] === 'n') assert.ok(near.count > first.count * 1.5, `${first.count} to ${near.count} labels`); console.log(`  ${name} ${layout}: ${first.count} numbers, ${near.count} zoomed in`);

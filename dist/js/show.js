@@ -4,7 +4,7 @@
 // Joins coloured parts into one shape, so a whole figure or chair is a single draw.
 export function merged(THREE, parts) {
  const list=parts.map(({geometry,color,matrix})=>{const g=geometry.index?geometry.toNonIndexed():geometry.clone();if(matrix)g.applyMatrix4(matrix);return{g,c:new THREE.Color(color),n:g.attributes.position.count}}),total=list.reduce((sum,part)=>sum+part.n,0),shape=new THREE.BufferGeometry(),data={position:new Float32Array(total*3),normal:new Float32Array(total*3),color:new Float32Array(total*3)};let at=0;
- for(const {g,c,n} of list){data.position.set(g.attributes.position.array,at*3);data.normal.set(g.attributes.normal.array,at*3);for(let i=at;i<at+n;i++){data.color[i*3]=c.r;data.color[i*3+1]=c.g;data.color[i*3+2]=c.b}at+=n}
+ for(const {g,c,n} of list){data.position.set(g.attributes.position.array,at*3);data.normal.set(g.attributes.normal.array,at*3);if(g.attributes.color)data.color.set(g.attributes.color.array,at*3);else for(let i=at;i<at+n;i++){data.color[i*3]=c.r;data.color[i*3+1]=c.g;data.color[i*3+2]=c.b}at+=n}
  for(const name in data)shape.setAttribute(name,new THREE.BufferAttribute(data[name],3));return shape;
 }
 export function paintScreen(c,w,h,t=0,show=false,theme="generic"){
@@ -19,7 +19,12 @@ export function paintScreen(c,w,h,t=0,show=false,theme="generic"){
  c.fillStyle='#00000013';for(let y=0;y<h;y+=5)c.fillRect(0,y,w,1);
  c.fillStyle='#0000002b';for(let x=0;x<w;x+=64)c.fillRect(x,0,1,h);for(let y=0;y<h;y+=64)c.fillRect(0,y,w,1);
 }
-export function createPerformer(THREE, index){
+// Each figure is modelled once, then shared by every venue and layout.
+const figures=[];
+export function createPerformer(THREE,index){
+ figures[index]||=sculpt(THREE,index);const figure=figures[index].clone();figure.userData.arms=figure.children.filter(part=>part.userData.arm);return figure;
+}
+function sculpt(THREE, index){
  const g=new THREE.Group(),skin=new THREE.MeshStandardMaterial({color:['#dfb59b','#e3baa0','#e6c0a7','#dbad92','#d9ae95'][index],roughness:.6}),coat=new THREE.MeshStandardMaterial({color:['#182027','#131a20','#20262d','#151e25','#11191f'][index],roughness:.36,metalness:.18}),cloth=new THREE.MeshStandardMaterial({color:'#11151b',roughness:.85}),hair=new THREE.MeshStandardMaterial({color:index===4?'#302724':'#171719',roughness:.5}),metal=new THREE.MeshStandardMaterial({color:'#b9c3ce',metalness:.8,roughness:.25}),white=new THREE.MeshStandardMaterial({color:'#eee4dd'}),dark=new THREE.MeshStandardMaterial({color:'#25201f'}),lip=new THREE.MeshStandardMaterial({color:'#a56d68',roughness:.8});
  const add=(geo,mat,x,y,z,sx=1,sy=1,sz=1,parent=g)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);parent.add(m);return m};
  const ell=(mat,x,y,z,a,b,c,parent=g)=>add(new THREE.SphereGeometry(1,8,6),mat,x,y,z,a,b,c,parent);
@@ -36,8 +41,8 @@ export function createPerformer(THREE, index){
  // Separate fringe locks and partings follow the five silhouettes in the poster.
  const locks=index===0?5:index===1||index===3?8:11;
  for(let j=0;j<locks;j++){const u=j/(locks-1),x=(u-.5)*.22,parted=index===1||index===3,drop=parted?Math.abs(u-.5)*.055:index===0?.01:.055;const strand=ell(hair,x,1.81-drop,.073,.021,index===0?.05:.069,.039);strand.rotation.z=index===0?-.45:(u<.5?-.2:.2)}
- const arms=[];for(const side of [-1,1]){const arm=new THREE.Group();arm.position.set(side*.226,1.43,0);g.add(arm);add(new THREE.CylinderGeometry(.07,.056,.34,10),coat,side*.02,-.16,0,1,1,1,arm);const fore=add(new THREE.CylinderGeometry(.055,.04,.29,10),coat,side*.025,-.46,.03,1,1,1,arm);fore.rotation.x=-.14;ell(skin,side*.025,-.635,.06,.043,.064,.031,arm);for(let k=0;k<3;k++)box(coat,side*.028,-.36+k*.027,.055,.11,.009,.02,arm);arms.push(arm);if(side===1){add(new THREE.CylinderGeometry(.018,.018,.16,10),dark,side*.025,-.63,.125,1,1,1,arm).rotation.x=Math.PI/2;ell(metal,side*.025,-.63,.215,.028,.028,.03,arm)}}
+ const arms=[];for(const side of [-1,1]){const arm=new THREE.Group();arm.userData.arm=true;arm.position.set(side*.226,1.43,0);g.add(arm);add(new THREE.CylinderGeometry(.07,.056,.34,10),coat,side*.02,-.16,0,1,1,1,arm);const fore=add(new THREE.CylinderGeometry(.055,.04,.29,10),coat,side*.025,-.46,.03,1,1,1,arm);fore.rotation.x=-.14;ell(skin,side*.025,-.635,.06,.043,.064,.031,arm);for(let k=0;k<3;k++)box(coat,side*.028,-.36+k*.027,.055,.11,.009,.02,arm);arms.push(arm);if(side===1){add(new THREE.CylinderGeometry(.018,.018,.16,10),dark,side*.025,-.63,.125,1,1,1,arm).rotation.x=Math.PI/2;ell(metal,side*.025,-.63,.215,.028,.028,.03,arm)}}
  const coatOf=new THREE.MeshLambertMaterial({vertexColors:true});
  for(const parent of [g,...arms]){const pieces=parent.children.filter(item=>item.isMesh),shape=merged(THREE,pieces.map(item=>{item.updateMatrix();return{geometry:item.geometry,color:item.material.color,matrix:item.matrix}}));parent.remove(...pieces);parent.add(new THREE.Mesh(shape,coatOf))}
- g.scale.set(1,height,1);g.userData.arms=arms;g.userData.illustrative=true;return g;
+ g.scale.set(1,height,1);g.userData.illustrative=true;return g;
 }

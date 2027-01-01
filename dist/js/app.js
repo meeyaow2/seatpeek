@@ -16,7 +16,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 let index, model, plan, arena = null, mini = null, previewsReady = false;
 let threeState = 'idle'; // idle, loading, ready or failed
 const saved = m.loadSaved(storage);
-const state = { view: 'orbit', section: null, eye: 'seated', height: 165, people: true, crowd: 'normal', row: '', seat: '', depth: '0.5', side: '0.5', facing: 'stage', group: '', compare: saved.compare, favourites: saved.favourites, replacing: null, choosing: null, paused: matchMedia('(prefers-reduced-motion:reduce)').matches };
+const state = { view: 'orbit', section: null, eye: 'seated', posture: {}, height: 165, people: true, crowd: 'normal', row: '', seat: '', depth: '0.5', side: '0.5', facing: 'stage', group: '', compare: saved.compare, favourites: saved.favourites, replacing: null, choosing: null, paused: matchMedia('(prefers-reduced-motion:reduce)').matches };
 
 /* ---------- Data ---------- */
 
@@ -83,10 +83,16 @@ async function openLayout(id, { announce = true } = {}) {
 
 /* ---------- Choosing a section ---------- */
 
+// A posture the visitor picked is kept for seats and for pens separately. Until then seats
+// start seated and pens standing. Crowd mode never changes it: that is what other people do.
+const place = () => standing(state.section) ? 'pen' : 'seat';
+const posture = () => state.posture[place()] || (place() === 'pen' ? 'standing' : 'seated');
+const setPosture = eye => { state.posture[place()] = eye; state.eye = eye; };
+
 function choose(section, { row = '', seat = '', from = 'map' } = {}) {
   const changed = state.section !== section;
-  if (changed) state.eye = standing(section) || state.crowd === 'show' ? 'standing' : 'seated';
   Object.assign(state, { section, row, seat, group: section.tier });
+  if (changed) state.eye = posture();
   if (changed) state.facing = 'stage';
   $('section').value = section.kind === 'tier' ? section.id : section.name; $('row').value = row; $('seat').value = seat;
   fieldError('');
@@ -212,7 +218,7 @@ function renderSetup() {
   $('viewer-height').value = state.height;
   setText('height-summary', `Estimated eye level: ${Math.round(m.eyeLevel(state.height, 'seated') * 100)} cm seated, ${Math.round(m.eyeLevel(state.height, 'standing') * 100)} cm standing.`);
   press('crowd-normal', state.crowd === 'normal'); press('crowd-show', state.crowd === 'show');
-  setText('crowd-description', state.crowd === 'show' ? 'House lights down, with simulated performers, lightsticks and moving beams. The crowd stands, so your view does too. Starts the soundtrack.' : 'House lights on, with a seated crowd and relaxed standing areas.');
+  setText('crowd-description', state.crowd === 'show' ? 'House lights down, with simulated performers, lightsticks and moving beams. The crowd stands, but your own posture stays as you set it. Starts the soundtrack.' : 'House lights on, with a seated crowd and relaxed standing areas.');
 }
 
 /* ---------- Comparison ---------- */
@@ -359,7 +365,7 @@ function bind() {
   $('face-stage').onclick = () => face('stage'); $('face-runway').onclick = () => face('runway');
   $('quality').value = quality(); if (!$('quality').value) $('quality').value = 'auto';
   $('quality').onchange = event => { try { storage?.setItem('seatpeek.quality', event.target.value); } catch { /* lasts until the page closes */ } arena?.setQuality(event.target.value); };
-  $('eyeheight').onchange = event => { state.eye = event.target.value; render(); };
+  $('eyeheight').onchange = event => { setPosture(event.target.value); render(); };
   $('people').onchange = event => { state.people = event.target.checked; render(); };
   const zoom = factor => state.view === 'plan' || !arena ? plan.zoomBy(factor) : arena.zoomBy(factor), reset = () => state.view === 'plan' || !arena ? plan.reset() : state.view === 'pov' ? face(state.facing) : arena.overview();
   $('plus').onclick = () => zoom(1.25); $('minus').onclick = () => zoom(.8); $('reset').onclick = reset;
@@ -389,8 +395,8 @@ function bind() {
   };
   $('pen-depth').onchange = event => { state.depth = event.target.value; render(); }; $('pen-side').onchange = event => { state.side = event.target.value; render(); };
   $('viewer-height').onchange = event => { const ok = m.validHeight(event.target.value.trim()); setText('height-error', ok ? '' : 'Enter a height from 90 to 220 cm.'); ok ? event.target.removeAttribute('aria-invalid') : event.target.setAttribute('aria-invalid', 'true'); if (ok) { state.height = Number(event.target.value); render(); } };
-  $('crowd-normal').onclick = () => { if (state.crowd === 'show' && !standing(state.section)) state.eye = 'seated'; state.crowd = 'normal'; render(); };
-  $('crowd-show').onclick = () => { state.crowd = 'show'; state.eye = 'standing'; render(); window.EXOPlaylist.concert(); };
+  $('crowd-normal').onclick = () => { state.crowd = 'normal'; render(); };
+  $('crowd-show').onclick = () => { state.crowd = 'show'; render(); window.EXOPlaylist.concert(); };
   $('fallback-retry').onclick = () => { threeState = 'idle'; state.view = 'orbit'; render(); };
   $('about').onclick = () => $('info').showModal(); $('close').onclick = () => $('info').close();
   new IntersectionObserver(entries => { if (entries.at(-1).isIntersecting) { previewsReady = true; drawPreviews(); } }, { rootMargin: '200px' }).observe($('compare'));
@@ -413,7 +419,7 @@ async function start() {
   const section = m.findSection(model, link.zone), notices = [...link.notices];
   if (link.zone && (!section || section.closed)) notices.push(`Section ${link.zone.slice(0, 12)} is not in this layout.`);
   else if (section) { choose(section, standing(section) ? {} : { row: link.row, seat: link.seat }); setText('ticket-status', ''); }
-  if (link.eye) state.eye = link.eye;
+  if (link.eye) setPosture(link.eye);
   state.view = link.view === 'pov' && !state.section ? 'orbit' : link.view; render();
   if (notices.length) toast(notices.join(' '));
   // A shared Concert link asks for the soundtrack, as the Concert button does.

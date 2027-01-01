@@ -48,6 +48,8 @@ h1{font-size:26px;line-height:1.15;letter-spacing:-.03em;font-weight:700}
 .pov-controls{display:grid;padding:8px;border-top:1px solid var(--line);grid-template-columns:1fr 1fr;align-items:center;gap:8px}
 .pov-controls select{min-height:44px;padding:0 8px}
 .pov-controls button{min-height:44px;padding:0 12px;border:1px solid var(--line-strong);border-radius:var(--radius-small);background:var(--raised);color:var(--ink);font-size:14px;white-space:nowrap}
+.posture{display:flex;grid-column:1/-1;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:600;white-space:nowrap}
+.posture select{flex:1}
 .check{display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px;white-space:nowrap}
 .check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
 
@@ -299,7 +301,7 @@ dialog::backdrop{background:#030815cc}
   h1{font-size:32px}
   .view-switch{flex:0 1 420px}
   .pov-controls{display:flex;flex-wrap:wrap;padding:8px 16px}
-  .pov-controls select{width:auto}
+  .pov-controls select{flex:none;width:auto}
   .scene-wrap{height:clamp(320px,56svh,640px)}
   .selection-card{grid-template-columns:minmax(0,1fr) auto;align-items:center}
   .category-chips{justify-content:flex-end}

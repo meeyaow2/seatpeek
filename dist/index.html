@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=venues-4">
+  <link rel="stylesheet" href="style.css?v=venues-5">
 </head>
 <body>
   <a class="skip-link" href="#ticket-form">Skip to section finder</a>
@@ -74,11 +74,10 @@
         <button id="face-stage" type="button">Face main stage</button>
         <button id="face-runway" type="button">Face runway</button>
         <button id="overview" type="button">Return to overview</button>
-        <label for="eyeheight" class="sr-only">Your posture</label>
-        <select id="eyeheight">
+        <label for="eyeheight" class="posture">Your posture <select id="eyeheight">
           <option value="seated">Seated</option>
           <option value="standing">Standing</option>
-        </select>
+        </select></label>
         <label class="check"><input id="people" type="checkbox" checked> Show people</label>
       </div>
       <div id="scene-fallback" class="scene-fallback" role="status" hidden>
@@ -180,7 +179,7 @@
         <div class="field">
           <label for="quality">3D detail</label>
           <select id="quality" aria-describedby="quality-hint"><option value="auto">Auto</option><option value="high">High</option><option value="mid">Balanced</option><option value="low">Smoothest</option></select>
-          <p id="quality-hint" class="hint">Auto simplifies the picture if your device slows down. Sections and labels stay the same.</p>
+          <p id="quality-hint" class="hint">Auto simplifies the picture if your device stays slow. Smoothest shows fewer people, chairs and lights. Sections and labels stay the same.</p>
         </div>
         <button class="secondary" id="pov" type="button">See an illustrative view</button>
         <button class="text-button share" id="share" type="button">Copy link to this view</button>
@@ -311,7 +310,7 @@
 
   <script src="tracks.js"></script>
   <script src="playlist.js?v=music-tab-1"></script>
-  <script type="module" src="js/app.js?v=venues-4"></script>
+  <script type="module" src="js/app.js?v=venues-5"></script>
   <noscript><p class="noscript">Seatpeek needs JavaScript to draw the map.</p></noscript>
 </body>
 </html>
