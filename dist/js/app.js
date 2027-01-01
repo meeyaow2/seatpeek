@@ -261,7 +261,7 @@ async function renderCompare() {
   const layouts = new Set(loaded.map(item => m.parseKey(item.key).layout));
   setText('compare-note', !items.length ? '' : layouts.size > 1 ? 'These sections come from different layouts. “Closest” and “furthest” describe a section within its own layout, so they cannot be compared across layouts.' : items.length === 1 ? 'Add another section to see them side by side.' : 'Positions are described within this layout. Seatpeek does not pick a best seat, because that depends on what matters to you.');
   $('compare-list').style.setProperty('--count', items.length);
-  $('compare-list').replaceChildren(...loaded.map(item => item.failed ? failedCard(item.key) : compareCard(item)));
+  $('compare-list').replaceChildren(...loaded.map((item, i) => { const card = item.failed ? failedCard(item.key) : compareCard(item); card.style.setProperty('--column', i + 1); return card; }));
   drawPreviews();
 }
 function failedCard(key) { return make('li', { class: 'compare-card failed' }, make('h3', {}, m.parseKey(key).section), make('p', {}, 'This section’s layout did not load.'), make('button', { type: 'button', class: 'secondary', onclick: renderCompare }, 'Try again'), removeButton(key, m.parseKey(key).section)); }
@@ -270,20 +270,24 @@ const removeButton = (key, name) => make('button', { type: 'button', class: 'car
 function compareCard({ key, model: its, section }) {
   const facts = m.describe(its, section), { layout, venue } = its;
   const status = facts.categories.length ? facts.status === 'documented' ? 'From the event plan' : facts.inferred ? 'Inferred from a low-resolution plan, unverified' : 'Unverified, from a low-resolution plan' : '';
-  const line = (name, value, note) => make('div', {}, make('dt', {}, name), make('dd', {}, value, note ? make('small', {}, note) : null));
-  const view = make('figure', { class: 'preview', 'data-key': key }, make('div', { class: 'preview-image' }, miniMap(its, section)), make('figcaption', {}, `Illustrative. From the middle of the ${section.kind === 'tier' ? 'section' : section.kind === 'standing' ? 'pen' : 'block'}, facing the main stage.`));
-  const points = (title, list, kind) => make('div', { class: `points ${kind}` }, make('h4', {}, title), list.length ? make('ul', {}, ...list.map(text => make('li', {}, text))) : make('p', {}, 'Nothing stands out from the data we have.'));
-  return make('li', { class: 'compare-card' },
+  const line = (name, value, note, key) => make('div', { class: key ? 'key' : '' }, make('dt', {}, name), make('dd', {}, value, note ? make('small', {}, note) : null));
+  const map = miniMap(its, section); map.removeAttribute('aria-hidden'); map.setAttribute('role', 'img'); map.setAttribute('aria-label', `Map showing where ${section.name} is. ${facts.viewing}.`);
+  // The caption matches what is shown: a map first, then a 3D picture if one can be drawn.
+  const view = make('figure', { class: 'preview', 'data-key': key }, make('div', { class: 'preview-image' }, map), make('figcaption', {}, 'Section location and viewing direction.'));
+  const points = (title, list, kind, none) => make('div', { class: `points ${kind}` }, make('h4', {}, title), list.length ? make('ul', {}, ...list.map(text => make('li', {}, text))) : make('p', {}, none));
+  const card = make('li', { class: 'compare-card' },
     make('div', { class: 'card-head' }, make('h3', {}, section.name), make('p', { class: 'card-event' }, title(layout)), make('p', { class: 'card-venue' }, `${venue.name}${layout.kind === 'illustrative' ? ' · not a real event' : ''}`)),
     view,
     make('dl', {},
-      line('Seating', facts.tier, facts.height), line('Main stage', facts.mainStage), line('Runway', facts.runway), line('Viewing angle', facts.viewing, layout.kind === 'event' ? 'Estimated from the plan' : 'Estimated from Seatpeek’s drawing'),
-      line('Restricted view', facts.restrictedNote), line('Ticket category', facts.ticket, status), line('Price', facts.price, facts.price === m.NOT_PROVIDED ? '' : facts.sure ? 'Printed on the plan, not a live price' : 'Category price on the plan, not a live price')),
-    points('In its favour', facts.pros, 'pros'), points('Worth knowing', facts.cons, 'cons'),
+      // The four main differences come first and stand out.
+      line('Stage position', facts.near, 'To the main stage, within this layout only', true), line('Viewing direction', facts.viewing, layout.kind === 'event' ? 'Estimated from the plan' : 'Estimated from Seatpeek’s drawing', true), line('Seating tier', facts.tier, facts.height, true), line('Price', facts.price, facts.price === m.NOT_PROVIDED ? '' : facts.sure ? 'Printed on the plan, not a live price' : 'Category price on the plan, not a live price', true),
+      line('Ticket category', facts.ticket, status), line('Runway', facts.runway), line('Restricted view', facts.restrictedNote)),
+    points('In its favour', facts.pros, 'pros', 'Nothing specific documented.'), points('Worth knowing', facts.cons, 'cons', 'No additional limitations documented; sightlines remain unverified.'),
     make('div', { class: 'card-actions' },
       make('button', { type: 'button', class: 'card-action', 'aria-label': `${threeState === 'failed' ? 'Show on plan' : 'Open view'}: ${section.name}`, onclick: () => openKey(key, 'pov') }, threeState === 'failed' ? 'Show on plan' : 'Open view'),
       make('button', { type: 'button', class: 'card-action', 'aria-label': `Replace ${section.name}`, onclick: async () => { if (layout.id !== model.layout.id) await openLayout(layout.id, { announce: false }); state.replacing = key; state.choosing = null; setView(state.view === 'pov' ? 'orbit' : state.view, { reveal: true }); $('scene').focus({ preventScroll: true }); toast(`Pick a section to swap in for ${section.name}.`); } }, 'Replace'),
       removeButton(key, section.name)));
+  card.querySelectorAll(':scope > :not(dl), dl > *').forEach((part, i) => part.style.setProperty('--row', i + 1)); return card;
 }
 
 // Preview pictures are drawn one at a time, once the comparison is on screen.
@@ -297,7 +301,9 @@ async function drawPreviews() {
       box.dataset.drawn = 'yes'; await new Promise(resolve => setTimeout(resolve, 30));
       const { layout, section } = m.parseKey(box.dataset.key), its = await loadModel(layout), item = its.byId.get(section); if (!box.isConnected) continue;
       const url = arena.still(its, item, m.eyeLevel(state.height, standing(item) ? 'standing' : 'seated')); if (!url) break;
-      const map = box.querySelector('.mini-map'); map.classList.add('corner'); box.querySelector('.preview-image').prepend(make('img', { src: url, alt: `Illustrative view towards the stage from ${item.name}`, width: 480, height: 300 }));
+      const map = box.querySelector('.mini-map'), middle = `the middle of ${item.kind === 'tier' ? 'the section' : item.kind === 'standing' ? 'the pen' : 'the block'}`; map.classList.add('corner'); map.removeAttribute('role'); map.removeAttribute('aria-label'); map.setAttribute('aria-hidden', 'true');
+      box.querySelector('.preview-image').prepend(make('img', { src: url, alt: `Illustrative 3D view of the main stage from the middle of ${item.name}`, width: 480, height: 300 }));
+      box.querySelector('figcaption').textContent = `Illustrative 3D view from ${middle}, facing the main stage. Not a measured sightline.`;
     }
   } finally { drawing = false; }
 }

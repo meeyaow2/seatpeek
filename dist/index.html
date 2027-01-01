@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=venues-2">
+  <link rel="stylesheet" href="style.css?v=venues-3">
 </head>
 <body>
   <a class="skip-link" href="#ticket-form">Skip to section finder</a>
@@ -238,10 +238,11 @@
       <p class="playlist-note">A fan-chosen playlist of 29 songs, not a verified Singapore setlist. − and × hide this window and the music carries on. Only Stop ends it. <a id="soundtrack-source" href="https://www.youtube.com" target="_blank" rel="noopener">Open this song on YouTube</a></p>
     </div>
   </section>
-  <button id="soundtrack-tab" class="soundtrack-tab" type="button" aria-label="Music player" aria-expanded="false" aria-controls="soundtrack-panel" hidden>
-    <span class="tab-bars" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="soundtrack-tab-title">EXO soundtrack</span>
-    <span class="tab-short" aria-hidden="true">Music</span>
+  <button id="soundtrack-tab" class="soundtrack-tab" type="button" data-phase="idle" aria-expanded="false" aria-controls="soundtrack-panel" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle class="solid" cx="6.5" cy="18" r="3"/><circle class="solid" cx="17.5" cy="16" r="3"/></svg>
+    <span class="tab-music">Music</span>
+    <span id="tab-state" class="tab-state">Open player</span>
+    <span id="tab-title" class="tab-title"></span>
   </button>
 
   <dialog id="info" aria-labelledby="info-title">
@@ -303,8 +304,8 @@
   <div id="toast" role="status"></div>
 
   <script src="tracks.js"></script>
-  <script src="playlist.js?v=audio-recovery-1"></script>
-  <script type="module" src="js/app.js?v=venues-2"></script>
+  <script src="playlist.js?v=music-tab-1"></script>
+  <script type="module" src="js/app.js?v=venues-3"></script>
   <noscript><p class="noscript">Seatpeek needs JavaScript to draw the map.</p></noscript>
 </body>
 </html>

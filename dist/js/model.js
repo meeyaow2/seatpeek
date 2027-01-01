@@ -99,7 +99,7 @@ export function describe(model, section) {
   const angle = stage.inRound ? null : stageAngle(model, section);
   const right = (section.centre[0] - stage.main[0]) * stage.facing[1] - (section.centre[1] - stage.main[1]) * stage.facing[0];
   const side = right > 0 ? 'right' : 'left';
-  const near = ['Among the closest sections', 'About midway', 'Among the furthest sections'];
+  const near = ['Among the closest sections', 'About midway', 'Among the furthest sections'], short = ['Among the closest', 'About midway', 'Among the furthest'];
   const band = angle === null ? 'round' : angle < 18 ? 'front' : angle < 42 ? 'slight' : angle < 68 ? 'wide' : angle < 95 ? 'side' : 'behind';
   const viewing = {
     round: 'Seen from all sides, so there is no single front',
@@ -133,7 +133,7 @@ export function describe(model, section) {
     height: floor ? 'Floor level' : section.tierInfo.description,
     mainStage: `${near[mainThird]} ${mainThird === 0 ? 'to' : 'from'} the main stage`,
     runway: stage.runway ? `${near[runwayThird]} ${runwayThird === 0 ? 'to' : 'from'} the ${stage.runway.name}` : 'No runway in this layout',
-    viewing, band,
+    near: short[mainThird], viewing, band,
     restricted, restrictedNote: restricted ? sure ? 'Listed as restricted view on the event plan.' : MAYBE_RESTRICTED : layout.kind === 'event' ? sure ? 'None listed on the plan. That does not guarantee a clear view.' : 'None seen in our unverified reading of the plan. Confirm with the organiser.' : 'No information. This is not a real event.',
     categories: categories.map(category => ({ ...category, label: label(category) })),
     sure, ticket: categories.length ? may(categories.map(label).join(', ')) : NOT_PROVIDED,

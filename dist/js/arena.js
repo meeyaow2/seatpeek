@@ -314,11 +314,11 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
   // and the chosen and compared sections always do. Zooming in makes room for the rest.
   const spot = new THREE.Vector3();
   function placeLabels() {
-    const w = canvas.clientWidth, h = canvas.clientHeight, placed = [], half = Math.tan(camera.fov * Math.PI / 360); camera.updateMatrixWorld();
+    const w = canvas.clientWidth, h = canvas.clientHeight, placed = [], gap = world.model.venue.sections.length > 100 ? Math.max(1, 9 / orbit.zoom) : 1, half = Math.tan(camera.fov * Math.PI / 360); camera.updateMatrixWorld();
     const rank = zone => zone === null ? 1 : zone === state.section?.id ? 0 : state.compared.includes(zone) ? 2 : 3;
     const list = world.labels.children.map(sprite => { spot.copy(sprite.position).applyMatrix4(camera.matrixWorldInverse); const depth = -spot.z; spot.applyMatrix4(camera.projectionMatrix); return { sprite, depth, x: (spot.x + 1) * w / 2, y: (1 - spot.y) * h / 2, rank: rank(sprite.userData.zone) }; });
     for (const { sprite, depth, x, y, rank } of list.sort((a, b) => a.rank - b.rank || a.depth - b.depth)) {
-      const width = sprite.userData.width, a = width / 2 + 1, b = width * .4375 / 2 + 1, show = depth > 0 && (rank === 0 || !placed.some(other => Math.abs(x - other.x) < a + other.a && Math.abs(y - other.y) < b + other.b));
+      const width = sprite.userData.width, a = width / 2 + gap, b = width * .4375 / 2 + gap / 2, show = depth > 0 && (rank === 0 || !placed.some(other => Math.abs(x - other.x) < a + other.a && Math.abs(y - other.y) < b + other.b));
       sprite.visible = show; if (!show) continue; placed.push({ x, y, a, b });
       const size = width * 2 * half * depth / h; sprite.scale.set(size, size * .4375, 1); sprite.material.depthTest = rank !== 0; sprite.renderOrder = rank === 0 ? 30 : 1;
     }

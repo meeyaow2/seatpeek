@@ -28,17 +28,46 @@ const pick = async (page, id) => { await page.fill('#section', id); await page.p
 const groups = {
   async music() {
     const page = await open('?view=plan&zone=211'); await page.waitForFunction(() => document.getElementById('selection').textContent === 'Section 211');
+    const tab = () => page.evaluate(() => { const box = document.getElementById('soundtrack-tab'), { width, height } = box.getBoundingClientRect(); return { says: box.textContent.replace(/\s+/g, ' ').trim(), phase: box.dataset.phase, width, height }; });
+    const before = await tab(); assert.equal(before.says, 'Music Open player'); assert.ok(before.height >= 44);
     await page.click('#soundtrack-tab'); await page.waitForFunction(() => window.players === 1); await page.waitForTimeout(100); await page.click('#soundtrack-play');
     await page.evaluate(() => { frame0.id = 'first'; calls.length = 0; });
-    await page.click('#playlist-minimise'); assert.equal(await page.isVisible('#soundtrack-tab'), true);
+    await page.click('#playlist-minimise'); assert.equal(await page.isVisible('#soundtrack-tab'), true); const song = await page.evaluate(() => document.getElementById('playlist-title').textContent);
+    assert.equal((await tab()).says, `Music Playing ${song}`); assert.equal(await page.evaluate(() => document.getElementById('soundtrack-tab').getAnimations({ subtree: true }).length), 0, 'nothing keeps moving');
     await page.selectOption('#venue', 'national-stadium'); await page.waitForFunction(() => /national-stadium/.test(location.search));
     await page.selectOption('#layout', 'national-centre-stage'); await page.waitForFunction(() => /centre/.test(location.search));
     await pick(page, '112'); await page.click('#add-compare'); await pick(page, '425'); await page.click('#add-compare'); await page.click('#compare-clear'); await page.click('#favourite');
     await page.click('#soundtrack-tab'); await page.click('#music-close'); await page.click('#soundtrack-tab');
     assert.deepEqual(await page.evaluate(() => [calls, window.players, document.querySelectorAll('#first').length]), [[], 1, 1], 'nothing touched the player');
     const box = await page.locator('#soundtrack-panel').boundingBox(); assert.ok(box.x + box.width > 1240 && box.y + box.height > 860, 'bottom right');
-    await page.click('#playlist-stop'); assert.deepEqual(await page.evaluate(() => calls), ['stop']);
+    await page.click('#playlist-stop'); assert.deepEqual(await page.evaluate(() => calls), ['stop']); assert.match((await tab()).says, /^Music Stopped/);
     await page.click('#crowd-show'); assert.equal(await page.evaluate(() => window.players), 1); assert.deepEqual(page.errors, []);
+  },
+  async tab() {
+    for (const width of [320, 390, 1280]) {
+      const page = await open('?view=plan&zone=211', width < 700 ? { ...phone, viewport: { width, height: 700 } } : desk); await page.waitForSelector('#add-compare:visible');
+      const look = () => page.evaluate(() => { const tab = document.getElementById('soundtrack-tab'), seen = id => { const box = tab.querySelector(id).getBoundingClientRect(); return box.width > 5 && getComputedStyle(tab.querySelector(id)).clipPath === 'none'; }, { width, height, right } = tab.getBoundingClientRect(), fits = id => { const item = tab.querySelector(id); return item.scrollWidth <= item.clientWidth + 1 || getComputedStyle(item).display === 'inline'; }; return { music: seen('.tab-music'), state: seen('.tab-state'), title: seen('.tab-title'), cut: (seen('.tab-state') && !fits('.tab-state')) || tab.scrollWidth > tab.clientWidth + 1, width, height, right }; });
+      const check = (view, title) => { assert.ok(width < 700 ? view.music : view.music || view.state, `${width} label`); assert.equal(view.title, title); assert.ok(!view.cut && view.height >= 44 && view.width <= 300 && view.right <= width, `${width} ${JSON.stringify(view)}`); };
+      check(await look(), false);
+      await page.click('#soundtrack-tab'); await page.waitForFunction(() => window.players === 1); await page.waitForTimeout(100); await page.click('#soundtrack-play'); await page.click('#playlist-minimise'); check(await look(), true);
+      assert.equal(await text(page, '#tab-state'), 'Playing'); await page.click('#soundtrack-tab'); await page.click('#soundtrack-play'); await page.click('#music-close'); assert.equal(await text(page, '#tab-state'), 'Paused'); check(await look(), true);
+      // Scrolled to the end, nothing useful is left under the tab.
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(200);
+      assert.deepEqual(await page.evaluate(() => { const a = document.getElementById('soundtrack-tab').getBoundingClientRect(); return [...document.querySelectorAll('main button, footer p')].filter(item => { const b = item.getBoundingClientRect(); return b.width && b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top; }).map(item => item.textContent); }), [], `${width} covered`);
+      await page.keyboard.press('Tab'); await page.focus('#soundtrack-tab'); assert.notEqual(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'none'); await page.context().close();
+    }
+  },
+  async cards() {
+    const query = '?view=plan&zone=208&compare=exhorizon-2026:208,super-show-9-2022:L,national-end-stage:425';
+    for (const width of [820, 1024, 1440]) {
+      const page = await open(query, { viewport: { width, height: 900 } }); await page.waitForFunction(() => document.querySelectorAll('.compare-card').length === 3);
+      const rows = await page.evaluate(() => [...document.querySelectorAll('.compare-card')].map(card => [...card.querySelectorAll(':scope > :not(dl), dl > *')].map(part => { const box = part.getBoundingClientRect(); return { top: Math.round(box.top), left: Math.round(box.left), clipped: part.scrollWidth > part.clientWidth + 1 }; })));
+      if (new Set(rows.map(card => card[0].left)).size === 3) rows[0].forEach((part, i) => assert.deepEqual(new Set(rows.map(card => card[i].top)).size, 1, `${width} row ${i} lines up`)); else assert.ok(width < 1000, 'side by side from 1000px');
+      assert.ok(rows.flat().every(part => !part.clipped)); await page.context().close();
+    }
+    const small = await open(query, { ...phone, viewport: { width: 320, height: 640 } }); await small.waitForFunction(() => document.querySelectorAll('.compare-card').length === 3); const boxes = await small.evaluate(() => [...document.querySelectorAll('.compare-card')].map(card => { const box = card.getBoundingClientRect(); return [box.left, box.top, box.right, box.bottom]; })); assert.ok(boxes[1][1] >= boxes[0][3] && boxes[2][1] >= boxes[1][3] && boxes.every(box => box[2] <= 320), 'stacked'); assert.deepEqual(await small.locator('.compare-card').first().locator('.key dt').allInnerTexts(), ['Stage position', 'Viewing direction', 'Seating tier', 'Price']);
+    const live = await open(query); await live.waitForFunction(() => document.querySelectorAll('.preview img').length === 3, null, { timeout: 60000 }); for (const caption of await live.locator('figcaption').allInnerTexts()) assert.match(caption, /^Illustrative 3D view from the middle of the (section|block), facing the main stage/); assert.equal(await live.locator('.preview .mini-map[role=img]').count(), 0);
+    const flat = await open(query, {}, page => page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = (get => function (type, ...rest) { return /webgl/.test(type) ? null : get.call(this, type, ...rest); })(HTMLCanvasElement.prototype.getContext); })); await flat.waitForTimeout(2500); for (const caption of await flat.locator('figcaption').allInnerTexts()) assert.equal(caption, 'Section location and viewing direction.'); assert.match(await flat.locator('.preview .mini-map').first().getAttribute('aria-label'), /^Map showing where Section 208 is/); assert.equal(await flat.locator('.preview img').count(), 0);
   },
   async venues() {
     const page = await open(); await ready(page);

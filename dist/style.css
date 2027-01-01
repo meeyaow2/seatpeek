@@ -163,6 +163,9 @@ h1{font-size:26px;line-height:1.15;letter-spacing:-.03em;font-weight:700}
 .preview figcaption{margin-top:6px;color:var(--muted);font-size:13px}
 .compare-card dl{margin:0}
 .compare-card dl>div{padding:8px 0;border-top:1px solid var(--line)}
+.compare-card .key{padding:10px 0}
+.compare-card .key dd{font-size:17px;font-weight:700;line-height:1.35}
+.compare-card .key small{font-weight:400}
 .compare-card dt{color:var(--muted);font-size:13px}
 .compare-card dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
 .compare-card dd small{display:block;color:var(--muted);font-size:13px}
@@ -233,16 +236,13 @@ footer{display:grid;gap:4px;padding:16px 16px calc(var(--tab-space) + env(safe-a
 
 /* Soundtrack: always bottom right. The iframe stays mounted while the window is hidden. */
 .soundtrack-tab,.soundtrack-panel{position:fixed;z-index:60;right:calc(var(--edge) + env(safe-area-inset-right));bottom:calc(var(--edge) + env(safe-area-inset-bottom))}
-.soundtrack-tab{display:flex;align-items:center;gap:10px;max-width:168px;min-height:44px;padding:0 14px;border:1px solid #8577b8;border-radius:10px;background:#20243e;color:#ece5ff;box-shadow:0 5px 22px #0008;font-size:14px}
-.soundtrack-tab:hover{background:#2d3156}
-.soundtrack-tab-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.soundtrack-tab-title{display:none}
-.tab-bars{display:flex;flex:none;align-items:flex-end;gap:2px;height:14px}
-.tab-bars i{width:3px;height:100%;border-radius:1px;background:var(--accent);transform:scaleY(.3);transform-origin:bottom}
-.is-playing .tab-bars i{animation:bars .9s ease-in-out infinite alternate}
-.is-playing .tab-bars i:nth-child(2){animation-delay:-.5s}
-.is-playing .tab-bars i:nth-child(3){animation-delay:-.25s}
-@keyframes bars{from{transform:scaleY(.3)}to{transform:scaleY(1)}}
+.soundtrack-tab{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 16px 0 12px;border:1px solid var(--accent);border-radius:10px;background:#2a2850;color:#fff;box-shadow:0 5px 22px #0008;font-size:14px;font-weight:600;white-space:nowrap}
+.soundtrack-tab:hover{background:#3a3768}
+.soundtrack-tab svg{flex:none;color:var(--accent)}
+/* The dot is decoration, so screen readers skip it. */
+.tab-state::before{margin-right:8px;color:var(--accent);content:'·';content:'·' / ''}
+.tab-title{display:none;min-width:0;overflow:hidden;font-weight:400;text-overflow:ellipsis}
+.soundtrack-tab[data-phase=playing] svg{padding:2px;border-radius:5px;background:var(--accent);color:var(--on-accent)}
 .soundtrack-panel{display:flex;flex-direction:column;width:340px;max-width:calc(100vw - 2*var(--edge));max-height:calc(100dvh - 2*var(--edge));overflow:hidden;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);box-shadow:0 15px 50px #000a}
 .soundtrack-panel:focus{outline:none}
 .player-bar{display:flex;flex:none;align-items:center;gap:4px;padding:6px 6px 6px 16px;border-bottom:1px solid var(--line)}
@@ -310,20 +310,25 @@ dialog::backdrop{background:#030815cc}
   .layout-line{grid-column:1/-1}
   .mini{width:168px}
   .compare{padding:20px 24px 24px}
-  /* Side by side, with every row lined up across the cards. */
-  .compare-list{grid-template-columns:repeat(var(--count),minmax(0,1fr))}
+  /* Side by side on one shared grid: each part of a card sits in a fixed row, so equivalent
+     rows line up however their text wraps. The ::before box draws the card behind its parts. */
+  .compare-list{grid-template-columns:repeat(var(--count),minmax(0,1fr));gap:0 16px}
   .compare-list:has(>:only-child){grid-template-columns:minmax(0,520px)}
-  .compare-card{display:grid;grid-row:span 12;grid-template-rows:subgrid;gap:0}
-  .compare-card>.preview{margin:12px 0}
-  .compare-card dl{display:grid;grid-row:span 7;grid-template-rows:subgrid}
+  .compare-card:not(.failed),.compare-card dl{display:contents}
+  .compare-card:not(.failed)::before{grid-area:1/var(--column)/span 13;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--bg);content:''}
+  .compare-card:not(.failed)>*,.compare-card dl>*{grid-column:var(--column);grid-row:var(--row);margin:0 16px}
+  .compare-card.failed{grid-area:1/var(--column)/span 13}
+  .compare-card>.card-head{margin-top:16px}
+  .compare-card>.preview{margin-block:12px}
   .compare-card>.points{padding:8px 0;border-top:1px solid var(--line)}
-  .compare-card.failed{display:block}
+  .compare-card>.card-actions{margin:0 10px 12px;padding-inline:0}
   .legend ul{display:flex;flex-wrap:wrap;gap:6px 18px}
   .settings{grid-template-columns:1fr 1fr;align-items:start}
-  .soundtrack-tab{max-width:220px}
-  .soundtrack-tab-title{display:block}
-  .tab-short{display:none}
-  footer{padding-inline:24px;max-width:calc(100vw - 260px)}
+  .soundtrack-tab{max-width:300px}
+  .soundtrack-tab:not([data-phase=idle]) .tab-music{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .soundtrack-tab:not([data-phase=idle]) .tab-state::before{content:none}
+  .tab-title:not(:empty){display:block}
+  footer{padding-inline:24px;max-width:calc(100vw - 330px)}
 }
 @media(min-width:1101px){
   header{padding:12px 3.2%}
@@ -336,8 +341,17 @@ dialog::backdrop{background:#030815cc}
   .compare{grid-area:4/2/7/3;align-self:start}
   .viewer{grid-area:1/2/4/3;align-self:start;min-height:min(980px,calc(100svh - 32px))}
   .scene-wrap{flex:1;height:auto;min-height:clamp(340px,58svh,680px)}
+  .legend{padding-right:240px}
   h1{font-size:38px}
   footer{padding-inline:3.2%}
+}
+@media(max-width:650px){.soundtrack-tab[data-phase=idle] .tab-state{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+/* Phones keep the word Music, with the song on a second line once there is one. */
+@media(max-width:650px){
+  .soundtrack-tab:not([data-phase=idle]){display:grid;grid-template-columns:auto auto minmax(0,1fr);column-gap:8px;row-gap:0;max-width:190px;padding-block:5px;line-height:1.3;text-align:left}
+  .soundtrack-tab[hidden]{display:none!important}
+  .soundtrack-tab:not([data-phase=idle]) svg{grid-row:1/3}
+  .soundtrack-tab:not([data-phase=idle]) .tab-title{display:block;grid-column:2/4;font-size:12px}
 }
 /* Phones on their side: keep the scene and its controls on one screen. */
 @media(max-height:500px) and (orientation:landscape){
@@ -346,5 +360,4 @@ dialog::backdrop{background:#030815cc}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before{animation:none!important;transition:none!important}
-  .is-playing .tab-bars i{transform:scaleY(.8)}
 }

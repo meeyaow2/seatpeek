@@ -63,9 +63,11 @@ export function createPlan(container, { onPick }) {
   const label = () => {
     const perPixel = unit(); if (!Number.isFinite(perPixel) || !perPixel) return;
     const rank = text => text.classList.contains('selected') ? 0 : text.classList.contains('lit') ? 1 : 2, placed = [];
+    // A venue with many sections starts with few numbers, spaced out, and fills in with zoom.
+    const gap = (model.venue.sections.length > 100 ? Math.max(1.5, 11 / zoom) : 1.5) * perPixel;
     for (const text of [...svg.querySelectorAll('.plan-label')].sort((a, b) => rank(a) - rank(b))) {
-      const chosen = rank(text) < 2, section = model.byId.get(text.dataset.label), target = (section.kind === 'tier' ? 12 : 15) * perPixel, font = chosen ? target : Math.max(9 * perPixel, Math.min(target, +text.dataset.fits));
-      const turned = text.hasAttribute('transform'), long = text.textContent.length * font * .62, w = (turned ? font : long) / 2, h = (turned ? long : font) / 2, [x, y] = section.centre, gap = 1.5 * perPixel, box = [x - w - gap, y - h, x + w + gap, y + h];
+      const chosen = rank(text) < 2, section = model.byId.get(text.dataset.label), target = (section.kind === 'tier' ? 12 : 15) * perPixel, font = chosen ? target : Math.max(10 * perPixel, Math.min(target, +text.dataset.fits));
+      const turned = text.hasAttribute('transform'), long = text.textContent.length * font * .62, w = (turned ? font : long) / 2, h = (turned ? long : font) / 2, [x, y] = section.centre, box = [x - w - gap, y - h - gap / 2, x + w + gap, y + h + gap / 2];
       const show = rank(text) === 0 || !placed.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
       text.style.display = show ? '' : 'none'; if (show) { text.setAttribute('font-size', font.toFixed(2)); placed.push(box); }
     }
@@ -79,7 +81,7 @@ export function createPlan(container, { onPick }) {
     container.style.touchAction = zoom > 1.02 ? 'none' : 'pan-y';
     container.classList.toggle('zoomed', zoom > 1.02); label();
   };
-  const zoomBy = factor => { zoom = Math.max(1, Math.min(6, zoom * factor)); frame(); };
+  const zoomBy = factor => { zoom = Math.max(1, Math.min(8, zoom * factor)); frame(); };
   const pan = (dx, dz) => { at = [at[0] + dx, at[1] + dz]; frame(); };
   const unit = () => { const box = svg.getBoundingClientRect(); return Math.max(size.w / zoom / box.width, size.h / zoom / box.height); };
 
