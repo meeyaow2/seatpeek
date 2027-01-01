@@ -12,6 +12,7 @@ A concert seating explorer for two moments: comparing sections before buying a t
 - Side-by-side comparison of up to three sections, from the same or different layouts, with an illustrative picture of each and plain trade-offs. There is no "best seat" score.
 - Saved sections, kept on the visitor's device.
 - Links that restore the venue, layout, section, view and comparison. A link always shows the comparison it was sent with, never the recipient's saved one, which stays stored and can be brought back. Links from the first version still open.
+- 3D detail is Auto by default: phones start lighter, and it steps down when measured frames stay slow. High, Balanced and Smoothest can be set by hand.
 - 3D overview, 2D seating plan and section view, with a small map showing where the camera is and looks.
 - Section finder with optional row and seat notes, viewer height, seated or standing eye level, and people on or off.
 - Normal and Concert modes. Motion can be paused and starts paused when the device asks for reduced motion.

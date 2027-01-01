@@ -85,7 +85,7 @@ async function openLayout(id, { announce = true } = {}) {
 
 function choose(section, { row = '', seat = '', from = 'map' } = {}) {
   const changed = state.section !== section;
-  if (changed && Boolean(standing(section)) !== (state.eye === 'standing')) state.eye = standing(section) ? 'standing' : 'seated';
+  if (changed) state.eye = standing(section) || state.crowd === 'show' ? 'standing' : 'seated';
   Object.assign(state, { section, row, seat, group: section.tier });
   if (changed) state.facing = 'stage';
   $('section').value = section.kind === 'tier' ? section.id : section.name; $('row').value = row; $('seat').value = seat;
@@ -108,6 +108,8 @@ function setView(view, { reveal = false } = {}) {
 
 /* ---------- 3D: loaded only when a 3D view is needed ---------- */
 
+const quality = () => { try { return storage?.getItem('seatpeek.quality') || 'auto'; } catch { return 'auto'; } };
+
 async function need3D() {
   if (threeState === 'loading' || threeState === 'ready' || threeState === 'failed') return;
   threeState = 'loading'; renderScene();
@@ -115,7 +117,7 @@ async function need3D() {
     const THREE = await loadArena();
     arena = createArena(THREE, $('arena'), {
       onPick: id => choose(model.byId.get(id)),
-      onLook: (at, direction) => mini?.look?.(at, direction),
+      quality: quality(), onLook: (at, direction) => mini?.look?.(at, direction),
       onLost: () => { threeState = 'lost'; renderScene(); }, onRestored: () => { threeState = 'ready'; renderScene(); }
     });
     arena.setModel(model); threeState = 'ready'; window.seatpeekStats = arena.stats;
@@ -210,7 +212,7 @@ function renderSetup() {
   $('viewer-height').value = state.height;
   setText('height-summary', `Estimated eye level: ${Math.round(m.eyeLevel(state.height, 'seated') * 100)} cm seated, ${Math.round(m.eyeLevel(state.height, 'standing') * 100)} cm standing.`);
   press('crowd-normal', state.crowd === 'normal'); press('crowd-show', state.crowd === 'show');
-  setText('crowd-description', state.crowd === 'show' ? 'House lights down, with simulated performers, lightsticks and moving beams. Starts the soundtrack.' : 'House lights on, with a seated crowd and relaxed standing areas.');
+  setText('crowd-description', state.crowd === 'show' ? 'House lights down, with simulated performers, lightsticks and moving beams. The crowd stands, so your view does too. Starts the soundtrack.' : 'House lights on, with a seated crowd and relaxed standing areas.');
 }
 
 /* ---------- Comparison ---------- */
@@ -351,8 +353,12 @@ function bind() {
   $('orbit').onclick = () => setView('orbit'); $('planview').onclick = () => setView('plan'); $('seatview').onclick = () => setView('pov');
   $('open-view').onclick = $('pov').onclick = () => setView('pov', { reveal: true });
   $('overview').onclick = () => { setView('orbit'); $('orbit').focus({ preventScroll: true }); };
-  const face = facing => { state.facing = facing; renderScene(); arena?.face(); toast(facing === 'runway' ? `Facing the ${model.layout.stage.runway.name}.` : 'Facing the main stage.'); };
+  // From some sections the runway is in line with the main stage, so the view hardly turns.
+  const sameWay = () => { const { main, runway } = model.layout.stage, [x, z] = state.section.centre, turn = at => Math.atan2(at[0] - x, at[1] - z), gap = Math.abs(turn(main) - turn(runway.focus)); return Math.min(gap, 2 * Math.PI - gap) < .12; };
+  const face = facing => { state.facing = facing; renderScene(); arena?.face(); toast(facing !== 'runway' ? 'Facing the main stage.' : sameWay() ? `The ${model.layout.stage.runway.name} is straight ahead, in line with the main stage.` : `Facing the ${model.layout.stage.runway.name}.`); };
   $('face-stage').onclick = () => face('stage'); $('face-runway').onclick = () => face('runway');
+  $('quality').value = quality(); if (!$('quality').value) $('quality').value = 'auto';
+  $('quality').onchange = event => { try { storage?.setItem('seatpeek.quality', event.target.value); } catch { /* lasts until the page closes */ } arena?.setQuality(event.target.value); };
   $('eyeheight').onchange = event => { state.eye = event.target.value; render(); };
   $('people').onchange = event => { state.people = event.target.checked; render(); };
   const zoom = factor => state.view === 'plan' || !arena ? plan.zoomBy(factor) : arena.zoomBy(factor), reset = () => state.view === 'plan' || !arena ? plan.reset() : state.view === 'pov' ? face(state.facing) : arena.overview();
@@ -383,8 +389,8 @@ function bind() {
   };
   $('pen-depth').onchange = event => { state.depth = event.target.value; render(); }; $('pen-side').onchange = event => { state.side = event.target.value; render(); };
   $('viewer-height').onchange = event => { const ok = m.validHeight(event.target.value.trim()); setText('height-error', ok ? '' : 'Enter a height from 90 to 220 cm.'); ok ? event.target.removeAttribute('aria-invalid') : event.target.setAttribute('aria-invalid', 'true'); if (ok) { state.height = Number(event.target.value); render(); } };
-  $('crowd-normal').onclick = () => { state.crowd = 'normal'; render(); };
-  $('crowd-show').onclick = () => { state.crowd = 'show'; render(); window.EXOPlaylist.concert(); };
+  $('crowd-normal').onclick = () => { if (state.crowd === 'show' && !standing(state.section)) state.eye = 'seated'; state.crowd = 'normal'; render(); };
+  $('crowd-show').onclick = () => { state.crowd = 'show'; state.eye = 'standing'; render(); window.EXOPlaylist.concert(); };
   $('fallback-retry').onclick = () => { threeState = 'idle'; state.view = 'orbit'; render(); };
   $('about').onclick = () => $('info').showModal(); $('close').onclick = () => $('info').close();
   new IntersectionObserver(entries => { if (entries.at(-1).isIntersecting) { previewsReady = true; drawPreviews(); } }, { rootMargin: '200px' }).observe($('compare'));

@@ -69,6 +69,19 @@ const groups = {
     const live = await open(query); await live.waitForFunction(() => document.querySelectorAll('.preview img').length === 3, null, { timeout: 60000 }); for (const caption of await live.locator('figcaption').allInnerTexts()) assert.match(caption, /^Illustrative 3D view from the middle of the (section|block), facing the main stage/); assert.equal(await live.locator('.preview .mini-map[role=img]').count(), 0);
     const flat = await open(query, {}, page => page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = (get => function (type, ...rest) { return /webgl/.test(type) ? null : get.call(this, type, ...rest); })(HTMLCanvasElement.prototype.getContext); })); await flat.waitForTimeout(2500); for (const caption of await flat.locator('figcaption').allInnerTexts()) assert.equal(caption, 'Section location and viewing direction.'); assert.match(await flat.locator('.preview .mini-map').first().getAttribute('aria-label'), /^Map showing where Section 208 is/); assert.equal(await flat.locator('.preview img').count(), 0);
   },
+  async quality() {
+    const page = await open('?zone=211&view=pov'); await ready(page); await settled(page); const stats = () => page.evaluate(() => window.seatpeekStats());
+    await page.selectOption('#quality', 'high'); await settled(page); const high = await stats(); assert.equal(high.tier, 'high'); assert.ok(high.calls < 160 && high.triangles < 1100000, `${high.calls} draws, ${high.triangles} triangles`);
+    await page.selectOption('#quality', 'low'); await settled(page); const low = await stats(); assert.ok(low.tier === 'low' && low.triangles < high.triangles / 2, `${low.triangles} at the lowest setting`); assert.equal(await text(page, '#selection'), 'Section 211');
+    await page.click('#overview'); await settled(page); assert.ok((await stats()).labels.includes('211'), 'labels stay'); await page.reload(); await ready(page); assert.equal((await stats()).tier, 'low', 'the choice is kept');
+    // Auto steps down by itself when frames are slow, which software rendering always is.
+    await page.selectOption('#quality', 'auto'); const before = await stats(); await page.click('#seatview'); await page.click('#crowd-show'); await page.click('#music-close'); await page.evaluate(() => document.getElementById('viewer').scrollIntoView()); await page.waitForFunction(tier => { const now = window.seatpeekStats(); return now.auto && now.tier !== tier; }, before.tier, { timeout: 60000 }); assert.equal(await page.inputValue('#eyeheight'), 'standing', 'the crowd stands, so the view does too');
+    await page.click('#crowd-normal'); assert.equal(await page.inputValue('#eyeheight'), 'seated'); assert.deepEqual(page.errors, []);
+    // The stadium's top corners once sat outside the roof and saw a blank wall.
+    const corner = await open('?view=plan&compare=national-end-stage:606,national-end-stage:645'); await corner.waitForFunction(() => document.querySelectorAll('.preview img').length === 2, null, { timeout: 60000 }); for (const size of await corner.locator('.preview img').evaluateAll(list => list.map(item => item.src.length))) assert.ok(size > 14000, `corner picture ${size}`);
+    const handheld = await open('?zone=211', phone); await ready(handheld); assert.equal((await handheld.evaluate(() => window.seatpeekStats())).tier, 'mid', 'phones start lighter');
+    const ahead = await open('?layout=national-end-stage&zone=425&view=pov'); await ready(ahead); await ahead.click('#face-runway'); assert.match(await text(ahead, '#toast'), /straight ahead, in line with the main stage/);
+  },
   async venues() {
     const page = await open(); await ready(page);
     assert.match(await text(page, '#legend-title'), /unverified/); assert.match((await page.locator('#layout option').allInnerTexts()).join('|'), /^2026 [\s\S]*\|2022 \(past\)/);

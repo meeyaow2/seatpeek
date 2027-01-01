@@ -341,7 +341,6 @@ dialog::backdrop{background:#030815cc}
   .compare{grid-area:4/2/7/3;align-self:start}
   .viewer{grid-area:1/2/4/3;align-self:start;min-height:min(980px,calc(100svh - 32px))}
   .scene-wrap{flex:1;height:auto;min-height:clamp(340px,58svh,680px)}
-  .legend{padding-right:240px}
   h1{font-size:38px}
   footer{padding-inline:3.2%}
 }
@@ -353,6 +352,7 @@ dialog::backdrop{background:#030815cc}
   .soundtrack-tab:not([data-phase=idle]) svg{grid-row:1/3}
   .soundtrack-tab:not([data-phase=idle]) .tab-title{display:block;grid-column:2/4;font-size:12px}
 }
+@media(min-width:651px){.legend{padding-right:236px}}
 /* Phones on their side: keep the scene and its controls on one screen. */
 @media(max-height:500px) and (orientation:landscape){
   .scene-wrap{height:clamp(220px,calc(100svh - 84px),420px)}

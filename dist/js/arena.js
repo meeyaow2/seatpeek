@@ -2,9 +2,15 @@
 // Heights, rows, chairs, people and stage dressing are illustrative.
 import { bounds, colourOf } from './plan.js';
 import { centroid, pointIn, insidePolygon } from './model.js';
-import { createPerformer, paintScreen } from './show.js';
+import { createPerformer, merged, paintScreen } from './show.js';
 
 const STAGE_TOP = 2.2;
+// Auto starts from the device and only ever steps down, when measured frames stay slow.
+export const TIERS = {
+  high: { ratio: 2, chairs: 20000, near: 160, fine: 6, far: 9000, spots: 2, washes: 2 },
+  mid: { ratio: 1.5, chairs: 9000, near: 80, fine: 4.5, far: 3000, spots: 0, washes: 2 },
+  low: { ratio: 1, chairs: 6000, near: 36, fine: 2.5, far: 1400, spots: 0, washes: 1 }
+};
 let loading = null;
 
 const script = src => new Promise((resolve, reject) => {
@@ -22,26 +28,44 @@ export const heightAt = (section, v) => {
   return tier ? tier.base + Math.min(tier.rows - 1, Math.floor(v * tier.rows)) * tier.rise : 0;
 };
 
-export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored }) {
+export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored, quality = 'auto' }) {
   const coarse = matchMedia('(pointer:coarse)').matches, light = coarse || (navigator.hardwareConcurrency || 8) <= 4;
-  const LIMITS = light ? { ratio: 1.5, chairs: 9000, near: 110, far: 3000 } : { ratio: 2, chairs: 20000, near: 240, far: 9000 };
+  const start = light ? 'mid' : 'high'; let auto = !TIERS[quality], tier = auto ? start : quality, LIMITS = TIERS[tier];
   const reduced = matchMedia('(prefers-reduced-motion:reduce)');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
   let ratio = Math.min(devicePixelRatio || 1, LIMITS.ratio);
   renderer.setPixelRatio(ratio);
 
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(42, 1, .1, 1200);
-  const house = new THREE.HemisphereLight(0xffffff, 0xe1e1e1, .72), sun = new THREE.DirectionalLight(0xffffff, .34);
-  sun.position.set(-20, 90, 35); scene.add(house, sun);
+  const house = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight(); scene.add(house, sun, sun.target);
   const temp = new THREE.Object3D(), UP = new THREE.Vector3(0, 1, 0), vec = (x, y, z) => new THREE.Vector3(x, y, z);
 
   /* ---------- Building one venue and layout ---------- */
 
+  // Shading painted into the shape itself: darker towards the floor, at no cost per frame.
+  function shaded(geometry, bottom) {
+    const p = geometry.attributes.position, colors = []; geometry.computeBoundingBox(); const { min, max } = geometry.boundingBox;
+    for (let i = 0; i < p.count; i++) { const k = bottom + (1 - bottom) * (p.getY(i) - min.y) / (max.y - min.y); colors.push(k, k, k); }
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); return geometry;
+  }
+  // One chair: a pan, a leaning back and a pedestal, without the faces nobody sees.
+  function chairShape() {
+    const piece = (w, h, d, y, z, lean, color, skip) => { const box = new THREE.BoxGeometry(w, h, d).toNonIndexed(), part = new THREE.BufferGeometry(); for (const name of ['position', 'normal']) { const list = box.attributes[name].array, keep = []; for (let side = 0; side < 6; side++) if (!skip.includes(side)) keep.push(...list.subarray(side * 18, side * 18 + 18)); part.setAttribute(name, new THREE.Float32BufferAttribute(keep, 3)); } temp.position.set(0, y, z); temp.rotation.set(lean, 0, 0); temp.scale.set(1, 1, 1); temp.updateMatrix(); return { geometry: part, color, matrix: temp.matrix.clone() }; };
+    return merged(THREE, [piece(.48, .1, .44, .44, .02, -.08, '#c9c9c9', [3, 5]), piece(.48, .5, .07, .74, -.24, -.16, '#ffffff', [3]), piece(.1, .4, .26, .2, 0, 0, '#3c3c3c', [2, 3])]);
+  }
+  // Moves every edge inwards, for the recess under the stage lip.
+  function inset(polygon, by) {
+    const area = polygon.reduce((sum, a, i) => { const b = polygon[(i + 1) % polygon.length]; return sum + a[0] * b[1] - b[0] * a[1]; }, 0), way = Math.sign(area), n = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l * way, (b[0] - a[0]) / l * way]; };
+    return polygon.map((p, i) => { const a = n(polygon.at(i - 1), p), b = n(p, polygon[(i + 1) % polygon.length]), k = by / Math.max(.5, 1 + a[0] * b[0] + a[1] * b[1]); return [p[0] + (a[0] + b[0]) * k, p[1] + (a[1] + b[1]) * k]; });
+  }
+  const sheet = (size, paint) => { const face = document.createElement('canvas'); face.width = face.height = size; paint(face.getContext('2d'), size); return new THREE.CanvasTexture(face); };
+
+  // Nearly everything shares a few simple matte materials, which keeps start-up and frames quick.
   // Many boxes in one draw call. Each can carry its own colour and section.
   class Boxes {
     constructor() { this.items = []; }
-    box(w, h, d, x, y, z, color, turn = 0, zone = null) {
-      temp.position.set(x, y, z); temp.rotation.set(0, turn, 0); temp.scale.set(w, h, d); temp.updateMatrix();
+    box(w, h, d, x, y, z, color, turn = 0, zone = null, lean = 0) {
+      temp.position.set(x, y, z); temp.rotation.set(0, turn, lean); temp.scale.set(w, h, d); temp.updateMatrix();
       this.items.push({ matrix: temp.matrix.clone(), color, zone });
     }
     beam(a, b, size, color) {
@@ -49,8 +73,8 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
       temp.position.copy(from).add(to).multiplyScalar(.5); temp.quaternion.setFromUnitVectors(UP, to.sub(from).normalize()); temp.scale.set(size, length, size); temp.updateMatrix();
       this.items.push({ matrix: temp.matrix.clone(), color, zone: null });
     }
-    build(parent, options = {}) {
-      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: .85, ...options }), Math.max(1, this.items.length)), color = new THREE.Color();
+    build(parent, { shape = shaded(new THREE.BoxGeometry(1, 1, 1), 1) } = {}) {
+      const mesh = new THREE.InstancedMesh(shape, new THREE.MeshLambertMaterial({ vertexColors: true }), Math.max(1, this.items.length)), color = new THREE.Color();
       this.items.forEach((item, i) => { mesh.setMatrixAt(i, item.matrix); mesh.setColorAt(i, color.set(item.color)); });
       mesh.count = this.items.length; mesh.frustumCulled = false; mesh.userData.items = this.items; parent.add(mesh); return mesh;
     }
@@ -59,7 +83,7 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
   function slab(polygon, top, depth, color, parent, options = {}) {
     const shape = new THREE.Shape(polygon.map(p => new THREE.Vector2(p[0], p[1])));
     const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }); geometry.rotateX(Math.PI / 2);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: .9, ...options }));
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, ...options }));
     mesh.position.y = top; parent.add(mesh); return mesh;
   }
   function edge(polygon, y, color, parent, closed = true) {
@@ -104,7 +128,7 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
         risers.box(width, tier.rise + .5, depth * 1.03, (a[0] + b[0]) / 2, y - (tier.rise + .5) / 2, (a[1] + b[1]) / 2, '#737f8e', slope, section.id);
         risers.items.at(-1).front = front;
         const aisle = Math.min(.22, 1.1 / (width || 1));
-        for (let half = 0; half < 2; half++) { const s = pointIn(section, .02 + aisle / 2, v + (half - .5) / 2 / tier.rows); steps.box(aisle * width * .9, .16, depth / 2, s[0], y - .06 + (half ? tier.rise / 2 : 0), s[1], '#aeb7c4', slope); }
+        for (let half = 0; half < 2; half++) { const s = pointIn(section, .02 + aisle / 2, v + (half - .5) / 2 / tier.rows); steps.box(aisle * width * .9, .16, depth / 2, s[0], y - .06 + (half ? tier.rise / 2 : 0), s[1], half ? '#8d98a8' : '#a7b1bf', slope); }
         if (section.closed) continue;
         const count = Math.max(1, Math.floor(width * (1 - aisle) / wanted));
         for (let i = 0; i < count; i++) {
@@ -117,24 +141,30 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
       const a = pointIn(section, .01, 0), b = pointIn(section, .99, 0), y = tier.base, length = Math.hypot(a[0] - b[0], a[1] - b[1]);
       rails.beam([a[0], y + .95, a[1]], [b[0], y + .95, b[1]], .08, '#8390a3'); rails.beam([a[0], y + .5, a[1]], [b[0], y + .5, b[1]], .05, '#8390a3');
       for (let d = 0; d <= length; d += 2.2) { const k = d / length; rails.beam([a[0] + (b[0] - a[0]) * k, y, a[1] + (b[1] - a[1]) * k], [a[0] + (b[0] - a[0]) * k, y + .95, a[1] + (b[1] - a[1]) * k], .06, '#8390a3'); }
+      // A pale fascia under the rail marks where each tier begins.
+      rails.box(length, .34, .14, (a[0] + b[0]) / 2, y - .2, (a[1] + b[1]) / 2, '#9aa6b8', -Math.atan2(b[1] - a[1], b[0] - a[0]));
       const base = tier.base - tier.rise - .5;
       if (base > .1) rails.box(length, base, .25, (a[0] + b[0]) / 2, base / 2, (a[1] + b[1]) / 2, '#1c2a42', -Math.atan2(b[1] - a[1], b[0] - a[0]));
     }
     const step = Math.max(1, chairs.length / LIMITS.chairs), shown = Array.from({ length: Math.floor(chairs.length / step) }, (_, i) => chairs[Math.floor(i * step)]);
-    const seat = new Boxes(), back = new Boxes();
+    const seat = new Boxes();
     for (const chair of shown) {
       const turn = chair.turn ?? turnTo(chair.at), s = chair.scale; chair.turn = turn;
-      seat.box(.48 * s, .12, .48 * s, chair.at[0], chair.y + .45, chair.at[1], look.seat, turn, chair.zone); seat.items.at(-1).front = chair.front;
-      back.box(.48 * s, .55, .12, chair.at[0] - Math.sin(turn) * .24 * s, chair.y + .72, chair.at[1] - Math.cos(turn) * .24 * s, look.seat, turn, chair.zone); back.items.at(-1).front = chair.front;
+      seat.box(s, 1, s, chair.at[0], chair.y, chair.at[1], look.seat, turn, chair.zone); seat.items.at(-1).front = chair.front;
     }
-    world.risers = risers.build(world.group); world.seats = [seat.build(world.group), back.build(world.group)];
-    steps.build(world.group); rails.build(world.group, { metalness: .3, roughness: .5 });
+    const box = bottom => shaded(new THREE.BoxGeometry(1, 1, 1), bottom);
+    world.risers = risers.build(world.group, { shape: box(.25) }); world.seats = seat.build(world.group, { shape: chairShape() });
+    steps.build(world.group, { shape: box(.5) }); rails.build(world.group);
     world.people = people.map((person, i) => ({ point: vec(person.at[0], person.y, person.at[1]), angle: turnTo(person.at), standing: person.standing, zone: person.zone, hash: (person.row * 31 + person.i * 17 + i * 7) % 101 }));
   }
 
   function buildStage(world, model) {
     const { stage } = model.layout, group = world.group, solids = new Boxes(), theme = model.layout.theme;
-    const deck = slab(stage.outline, STAGE_TOP, STAGE_TOP, '#303741', group, { roughness: .64, metalness: .12 }); deck.name = 'stage';
+    // A thick deck with a lip, over a recessed skirt with uprights. Only the outline comes from the plan.
+    const boards = sheet(128, (c, n) => { c.fillStyle = '#fff'; c.fillRect(0, 0, n, n); c.fillStyle = '#ececec'; c.fillRect(0, 0, n / 2, n / 2); c.fillRect(n / 2, n / 2, n / 2, n / 2); c.strokeStyle = '#8d8d8d'; c.lineWidth = 2; c.strokeRect(0, 0, n / 2, n / 2); c.strokeRect(n / 2, n / 2, n / 2, n / 2); }); boards.wrapS = boards.wrapT = THREE.RepeatWrapping; boards.repeat.set(.2, .2); boards.anisotropy = 4;
+    const deck = slab(stage.outline, STAGE_TOP, .36, '#3d4653', group, { map: boards }), under = inset(stage.outline, .3); deck.name = 'stage';
+    slab(under, STAGE_TOP - .36, STAGE_TOP - .36, '#171c24', group);
+    under.forEach((a, i) => { const b = under[(i + 1) % under.length], length = Math.hypot(a[0] - b[0], a[1] - b[1]), posts = Math.floor(length / 1.8); for (let j = 0; j <= posts && length > .6; j++) { const k = posts ? j / posts : .5; solids.box(.1, STAGE_TOP - .36, .1, a[0] + (b[0] - a[0]) * k, (STAGE_TOP - .36) / 2, a[1] + (b[1] - a[1]) * k, '#38424f'); } });
     edge(stage.outline, STAGE_TOP + .04, '#cdd6e6', group); edge(stage.outline, .12, '#0b111a', group);
     if (stage.inset) edge(stage.inset, STAGE_TOP + .03, '#8e99a7', group);
     for (const seam of stage.seams || []) edge(seam, STAGE_TOP + .02, '#414954', group, false);
@@ -163,8 +193,14 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
         for (let z = -span / 2; z < span / 2 - .1; z += 3 * k) kit.beam([x, top, z], [x, top + .7 * k, Math.min(z + 3 * k, span / 2)], .09 * k, '#4d5768');
       }
       for (const z of [-span / 2, span / 2]) kit.beam([-.8 * k, top, z], [front, top, z], .2 * k, '#4d5768');
-      for (const side of [-1, 1]) for (let i = 0; i < 6; i++) kit.box(1.3 * k, .62 * k, 1.45 * k, 3 * k, (13 - i * .68) * k, side * (span / 2 - 1.1 * k), i % 2 ? '#222a37' : '#2c3646');
-      for (const [z, w, h] of [[-6, 6, .48], [0, 3.1, .78], [6, 6, .48]]) kit.box(2.6, h, w * k, depth - .3, STAGE_TOP + h / 2, z * k, '#252b34');
+      // Hanging speakers curve towards the seats, with subs standing on the deck.
+      for (const side of [-1, 1]) {
+        const z = side * (span / 2 - 1.1 * k); let x = 3 * k, y = 13.4 * k, lean = 0;
+        kit.beam([x, y, z], [x, top, z], .08 * k, '#5b667a'); kit.beam([x, top, z], [x, top, side * span / 2], .14 * k, '#4d5768');
+        for (let i = 0; i < 8; i++) { lean -= i * .012; y -= .53 * k * Math.cos(lean); x += .53 * k * Math.sin(lean); kit.box(1.1 * k, .48 * k, 1.45 * k, x, y, z, '#232b38', 0, null, lean); kit.box(.04 * k, .36 * k, 1.3 * k, x + .56 * k * Math.cos(lean), y + .56 * k * Math.sin(lean), z, '#3a4557', 0, null, lean); }
+        for (const o of [0, 1]) { kit.box(1.1 * k, .8 * k, 1.5 * k, 2.6 * k, STAGE_TOP + (.42 + o * .84) * k, z, '#1b222d'); kit.box(.04, .62 * k, 1.3 * k, 3.16 * k, STAGE_TOP + (.42 + o * .84) * k, z, '#323c4c'); }
+      }
+      for (const [z, w, h] of [[-6, 6, .48], [0, 3.1, .78], [6, 6, .48]]) { kit.box(2.6, h, w * k, depth - .3, STAGE_TOP + h / 2, z * k, '#2b323d'); kit.box(2.66, .05, w * k + .06, depth - .3, STAGE_TOP + h, z * k, '#6d7889'); kit.box(.45, h / 2, w * k * .6, depth + 1.22, STAGE_TOP + h / 4, z * k, '#343c48'); }
     } else {
       // A stage seen from all sides: four hanging screens over the middle.
       kit.box(11, .5, 11, 0, 21.5, 0, '#4d5768');
@@ -174,7 +210,7 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     for (let i = 0; i < 9; i++) {
       const at = stage.back ? [front, top - .6 * k, (i / 8 - .5) * span * .86] : [Math.cos(i * Math.PI * 2 / 9) * front, 20.6, Math.sin(i * Math.PI * 2 / 9) * front];
       kit.box(.5 * k, .6 * k, .5 * k, ...at, '#1b2433');
-      const lens = new THREE.Mesh(new THREE.SphereGeometry(.24 * k, 10, 7), new THREE.MeshBasicMaterial({ color: i % 2 ? '#d2b5ff' : '#a8d8ff' })); lens.position.set(at[0] + .2, at[1] - .35 * k, at[2]); dress.add(lens);
+      kit.beam([at[0], at[1] + .3 * k, at[2]], [at[0], at[1] + .7 * k, at[2]], .12 * k, '#5b667a');
       world.lights.push(at);
     }
     world.performers = [-7, -3.5, 0, 3.5, 7].map((z, i) => {
@@ -182,37 +218,56 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
       figure.position.set(...(stage.back ? [depth, STAGE_TOP + (i === 2 ? .78 : .48), z * k] : [Math.cos(turn) * 4, STAGE_TOP, Math.sin(turn) * 4])); figure.rotation.y = stage.back ? Math.PI / 2 : Math.PI / 2 - turn;
       figure.userData.base = figure.position.clone(); figure.userData.turn = figure.rotation.y; dress.add(figure); return figure;
     });
-    kit.build(dress, { metalness: .25, roughness: .55 }); solids.build(group); world.dress = dress;
+    kit.build(dress); solids.build(group); world.dress = dress;
+    const lenses = new THREE.InstancedMesh(new THREE.SphereGeometry(.24 * k, 8, 6), new THREE.MeshBasicMaterial(), 9), tone = new THREE.Color(); dress.add(lenses); lenses.frustumCulled = false;
+    world.lights.forEach((at, i) => { temp.position.set(at[0] + .1 * k, at[1] - .3 * k, at[2]); temp.rotation.set(0, 0, 0); temp.scale.set(1, 1, 1); temp.updateMatrix(); lenses.setMatrixAt(i, temp.matrix); lenses.setColorAt(i, tone.set(i % 2 ? '#d2b5ff' : '#a8d8ff')); });
     // Beams exist in every layout but only show in Concert mode. No strobing.
     world.rig = new THREE.Group(); world.rig.visible = false; dress.add(world.rig);
+    // All nine beams are one draw. Each fades out towards the floor.
+    const cones = world.cones = new THREE.InstancedMesh(shaded(new THREE.ConeGeometry(3.2 * k, 1, 14, 1, true), .03), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .2, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }), 9); cones.frustumCulled = false; world.rig.add(cones); dress.updateMatrixWorld();
     world.beams = world.lights.map((at, i) => {
       const color = ['#70f1de', '#b287ff', '#659cff', '#7bf3e5', '#ca8be9', '#54cce3', '#a2d6ff', '#a99dff', '#6bdfd2'][i];
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(3.6 * k, 1, 16, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .075, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })); world.rig.add(cone);
-      let spot = null; if (i % 3 === 0) { spot = new THREE.SpotLight(color, 3.1, 90 * k, .27, .75, 1); spot.position.set(...at); world.rig.add(spot, spot.target); }
+      cones.setColorAt(i, tone.set(color));
+      let spot = null; if (i === 2 || i === 6) { spot = new THREE.SpotLight(color, 4, 90 * k, .3, .8, 1); spot.position.set(...at); world.rig.add(spot, spot.target); }
       const reach = stage.runway && i % 3 === 1 ? dress.worldToLocal(vec(stage.runway.focus[0], STAGE_TOP, stage.runway.focus[1])) : null;
-      return { cone, spot, from: vec(...at), to: reach || world.performers[i % 5].userData.base.clone() };
+      return { spot, from: vec(...at), to: reach || world.performers[i % 5].userData.base.clone() };
     });
-    for (const [z, color] of [[-7, '#9778ff'], [7, '#68dbc8']]) { const wash = new THREE.PointLight(color, 1.7, 34 * k, 1); wash.position.set(depth + 3, 6 * k, z * k); world.rig.add(wash); }
+    world.washes = []; for (const [z, color] of [[-7, '#9778ff'], [7, '#68dbc8']]) { const wash = new THREE.PointLight(color, 1.9, 34 * k, 1); world.washes.push(wash); wash.position.set(depth + 3, 6 * k, z * k); world.rig.add(wash); }
+  }
+
+  // The floor carries soft painted shadows under the stage and the first tier, in one draw.
+  function floor(world, model, outline) {
+    const { size, group } = world, map = sheet(512, (c, n) => {
+      const path = polygon => { polygon.forEach((p, i) => c[i ? 'lineTo' : 'moveTo']((p[0] - size.x) / size.w * n, (p[1] - size.z) / size.h * n)); c.closePath(); };
+      c.fillStyle = '#2f4058'; c.fillRect(0, 0, n, n); for (let i = 0; i < 400; i++) { c.fillStyle = i % 2 ? '#ffffff05' : '#0000000a'; c.fillRect((i * 389.3) % n, (i * 617.9) % n, 10 + i % 27, 7 + i % 17); }
+      c.shadowColor = '#050a12'; c.fillStyle = '#101a2a';
+      for (const [list, blur] of [[model.sections.filter(section => section.tierInfo).map(section => section.polygon), n * .03], [[model.layout.stage.outline], n * .045]]) { c.shadowBlur = blur; c.beginPath(); list.forEach(path); c.fill(); }
+    }); map.flipY = false; map.repeat.set(1 / size.w, 1 / size.h); map.offset.set(-size.x / size.w, -size.z / size.h); map.anisotropy = 4;
+    const geometry = new THREE.ShapeGeometry(new THREE.Shape(outline.map(p => new THREE.Vector2(p[0], p[1])))); geometry.rotateX(Math.PI / 2);
+    geometry.index.array.reverse(); geometry.attributes.normal.array.forEach((value, i, list) => { list[i] = i % 3 === 1 ? 1 : 0; });
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map })); mesh.position.y = -.01; group.add(mesh);
   }
 
   function buildShell(world, model) {
     const { size, group } = world, { venue } = model, footprint = hull([...venue.sections.flatMap(section => section.polygon), ...model.layout.stage.outline]), middle = centroid(footprint);
     const grow = scale => footprint.map(p => [middle[0] + (p[0] - middle[0]) * scale, middle[1] + (p[1] - middle[1]) * scale]);
-    slab(grow(1.1), -.12, .3, '#152237', group); slab(grow(1.05), -.06, .1, '#25364d', group); slab(grow(.99), -.01, .06, '#1c2b40', group);
+    slab(grow(1.1), -.12, .3, '#152237', group); slab(grow(1.05), -.06, .1, '#25364d', group); floor(world, model, grow(.99));
     for (const scale of [1.06, 1.1]) edge(grow(scale), .02, '#5f7391', group);
     // The roof and walls only appear from inside, so the overview stays open.
     const shell = world.shell = new THREE.Group(); shell.visible = false; group.add(shell);
-    const cx = size.x + size.w / 2, cz = size.z + size.h / 2, ribs = new Boxes(), flat = color => new THREE.MeshStandardMaterial({ color, roughness: 1, side: THREE.DoubleSide });
+    const cx = size.x + size.w / 2, cz = size.z + size.h / 2, ribs = new Boxes(), flat = color => new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, vertexColors: true });
     if (venue.look.roof === 'dome') {
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2), flat('#2b3850')); dome.scale.set(size.w * .56, 80, size.h * .58); dome.position.set(cx, 0, cz); shell.add(dome);
-      const at = (turn, up) => [cx + Math.cos(turn) * Math.sin(up) * size.w * .55, Math.cos(up) * 78, cz + Math.sin(turn) * Math.sin(up) * size.h * .57];
+      // The roof has to clear every section, or the top corners would look at it from outside.
+      const reach = Math.max(1, ...venue.sections.flatMap(section => section.polygon.map(p => Math.hypot((p[0] - cx) / (size.w * .55), (p[1] - cz) / (size.h * .57), (heightAt(model.byId.get(section.id), .99) + 4) / 78)))) * 1.04, rx = size.w * reach, rz = size.h * reach;
+      const dome = new THREE.Mesh(shaded(new THREE.SphereGeometry(1, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2), 1.5), flat('#2b3850')); dome.scale.set(rx * .56, 80 * reach, rz * .58); dome.position.set(cx, 0, cz); shell.add(dome);
+      const at = (turn, up) => [cx + Math.cos(turn) * Math.sin(up) * rx * .55, Math.cos(up) * 78 * reach, cz + Math.sin(turn) * Math.sin(up) * rz * .57];
       for (let i = 0; i < 28; i++) for (let j = 1; j < 8; j++) { const turn = i * Math.PI / 14, up = j * Math.PI / 16; ribs.beam(at(turn, up), at(turn, up + Math.PI / 16), .7, '#66758f'); if (j % 2) ribs.beam(at(turn, up), at(turn + Math.PI / 14, up), .5, '#66758f'); }
     } else {
-      const w = size.w * 1.04, d = size.h * 1.08, top = 33, add = (bw, bh, bd, x, y, z, color) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), flat(color)); mesh.position.set(x, y, z); shell.add(mesh); };
+      const w = size.w * 1.04, d = size.h * 1.08, top = 33, add = (bw, bh, bd, x, y, z, color) => { const mesh = new THREE.Mesh(shaded(new THREE.BoxGeometry(bw, bh, bd), bh > 2 ? .5 : 1), flat(color)); mesh.position.set(x, y, z); shell.add(mesh); };
       add(w, 1, d, cx, top, cz, '#2a3448'); for (const side of [-1, 1]) { add(1, top, d, cx + side * w / 2, top / 2, cz, '#3a465e'); add(w, top, 1, cx, top / 2, cz + side * d / 2, '#3a465e'); }
       for (let i = 0; i <= 10; i++) { const x = cx - w / 2 + w * i / 10, z = cz - d / 2 + d * i / 10; ribs.beam([x, 30, cz - d / 2], [x, 30, cz + d / 2], .3, '#8b95a6'); ribs.beam([cx - w / 2, 30.6, z], [cx + w / 2, 30.6, z], .25, '#8b95a6'); }
     }
-    ribs.build(shell, { metalness: .3 });
+    ribs.build(shell);
   }
 
   function buildWorld(model) {
@@ -239,7 +294,29 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
   const crowdGroup = new THREE.Group(), near = []; scene.add(crowdGroup);
   let farPeople = null, sticks = null, crowdKey = '';
   const crowd = window.createHumanCrowd(THREE, crowdGroup, near, () => eye());
-  const farShape = (() => { const body = new THREE.CylinderGeometry(.17, .22, .95, 5, 1, true).toNonIndexed(), head = new THREE.SphereGeometry(.135, 5, 4).toNonIndexed(); body.translate(0, .72, 0); head.translate(0, 1.36, 0); const shape = new THREE.BufferGeometry(); for (const name of ['position', 'normal']) { const a = body.attributes[name].array, b = head.attributes[name].array, joined = new Float32Array(a.length + b.length); joined.set(a); joined.set(b, a.length); shape.setAttribute(name, new THREE.BufferAttribute(joined, 3)); } return shape; })();
+  // Distant people: about 60 triangles each, with separate skin, hair, top and trousers.
+  const farShapes = new Map(), farTime = { value: 0 };
+  function farShape(standing, raised) {
+    const id = [standing, raised].join(); if (farShapes.has(id)) return farShapes.get(id);
+    const hip = standing ? .91 : .53, list = { position: [], normal: [], part: [] };
+    const put = (geometry, x, y, z, part) => { const g = geometry.index ? geometry.toNonIndexed() : geometry, p = g.attributes.position; g.translate(x, y, z); for (const name of ['position', 'normal']) list[name].push(...g.attributes[name].array); for (let i = 0; i < p.count; i++) list.part.push(typeof part === 'function' ? part(p.getY(i) - y, p.getZ(i) - z) : part); };
+    const torso = new THREE.LatheGeometry([[.15, 0], [.2, .4], [.05, .53]].map(p => new THREE.Vector2(...p)), 6); torso.scale(1, 1, .68); put(torso, 0, hip, 0, 0);
+    const head = new THREE.SphereGeometry(1, 6, 4); head.scale(.1, .135, .105); put(head, 0, hip + .67, 0, (y, z) => y > .05 || z < -.03 ? 2 : 1);
+    if (standing) put(new THREE.CylinderGeometry(.15, .11, .88, 5, 1, true), 0, .46, 0, 3); else { put(new THREE.BoxGeometry(.33, .15, .46), 0, .5, .2, 3); put(new THREE.BoxGeometry(.28, .42, .12), 0, .22, .38, 3); }
+    if (raised) put(new THREE.CylinderGeometry(.03, .045, .5, 4, 1, true), .21, hip + .6, .08, 1);
+    const shape = new THREE.BufferGeometry(); for (const name in list) shape.setAttribute(name, new THREE.Float32BufferAttribute(list[name], name === 'part' ? 1 : 3)); farShapes.set(id, shape); return shape;
+  }
+  function farMaterial() {
+    const material = new THREE.MeshLambertMaterial();
+    material.onBeforeCompile = shader => {
+      shader.uniforms.farTime = farTime;
+      shader.vertexShader = `attribute float part; attribute float tone; uniform float farTime;\n${shader.vertexShader}`
+        .replace('#include <color_vertex>', `float skin = fract(tone * 7.3), dye = fract(tone * 3.7) * fract(tone * 5.1);
+          vColor = part < .5 ? instanceColor : part < 1.5 ? mix(vec3(.84, .64, .52), vec3(.42, .27, .2), skin * skin) : part < 2.5 ? mix(vec3(.07, .06, .06), vec3(.32, .21, .14), dye) : mix(vec3(.11, .13, .18), vec3(.3, .34, .42), fract(tone * 2.9));`)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed.x += sin(farTime * (.5 + tone * .5) + tone * 40.) * .045 * smoothstep(.6, 1.7, position.y);');
+    };
+    return material;
+  }
 
   // An outline, a pin and a column of light. They mark a section, never a seat.
   const marker = new THREE.Group(), overlay = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false, fog: false }); scene.add(marker);
@@ -265,15 +342,16 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
   function tint() {
     if (!world) return;
     const inside = state.mode === 'pov', id = state.section?.id, dim = new THREE.Color('#18233a'), color = new THREE.Color(), { layout, byId } = world.model;
-    const paint = (item, fallback) => {
+    const paint = (item, fallback, i = 0) => {
       const section = byId.get(item.zone);
       if (section.closed) return color.set('#27344d');
-      if (inside) return color.set(fallback);
+      // Inside, seats vary a little in shade and each tier has its own depth of grey.
+      if (inside) return color.set(fallback).multiplyScalar(section.tierInfo ? .8 + Math.min(.2, section.tierInfo.base / 60) + (i % 7) * .014 : 1);
       color.set(item.front ? layout.categories[section.front.category].color : colourOf(world.model, section));
       return id && id !== item.zone && !state.compared.includes(item.zone) ? color.lerp(dim, .42) : color;
     };
-    const fill = (mesh, fallback) => { mesh.userData.items.forEach((item, i) => mesh.setColorAt(i, paint(item, fallback))); mesh.instanceColor.needsUpdate = true; };
-    fill(world.risers, '#5c687a'); fill(world.seats[0], world.model.venue.look.seat); fill(world.seats[1], world.model.venue.look.seat);
+    const fill = (mesh, fallback) => { mesh.userData.items.forEach((item, i) => mesh.setColorAt(i, paint(item, fallback, i))); mesh.instanceColor.needsUpdate = true; };
+    fill(world.risers, '#66738a'); fill(world.seats, world.model.venue.look.seat);
     for (const pad of world.pads) pad.material.color.copy(paint({ zone: pad.userData.zone }, inside ? '#33415c' : null));
   }
 
@@ -291,7 +369,7 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     marker.add(pin, beacon);
   }
 
-  function clearFar() { for (const item of [farPeople, sticks]) if (item) { item.removeFromParent(); if (item === sticks) item.geometry.dispose(); item.material.dispose(); item.dispose?.(); } farPeople = sticks = null; }
+  function clearFar() { farPeople?.children.forEach(mesh => { mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose(); }); sticks?.geometry.dispose(); sticks?.material.map.dispose(); sticks?.material.dispose(); farPeople?.removeFromParent(); sticks?.removeFromParent(); farPeople = sticks = null; }
   // Detailed people sit close to the camera. The rest are simple shapes, up to a limit.
   function fillCrowd() {
     const visible = state.people && (state.mode === 'pov' || state.show); crowdGroup.visible = visible; if (farPeople) farPeople.visible = visible; if (sticks) sticks.visible = visible;
@@ -300,14 +378,22 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     const from = eye(), ranked = world.people.map(person => ({ person, d: Math.hypot(person.point.x - from.x, person.point.z - from.z) }));
     if (inside) ranked.sort((a, b) => a.d - b.d);
     const close = inside ? ranked.filter(item => item.d > .9 && item.d < 26).slice(0, LIMITS.near) : [], rest = inside ? ranked.filter(item => item.d > .9).slice(close.length) : ranked, step = Math.max(1, rest.length / LIMITS.far);
-    near.splice(0, near.length, ...close.map(item => item.person)); crowd.rebuild(state.show ? 'show' : 'normal', world.model.layout.theme === 'exhorizon');
+    near.splice(0, near.length, ...close.map(item => item.person)); crowd.rebuild(state.show ? 'show' : 'normal', world.model.layout.theme === 'exhorizon', LIMITS.fine);
     clearFar();
-    const shown = Array.from({ length: Math.floor(rest.length / step) }, (_, i) => rest[Math.floor(i * step)].person), clothes = ['#43536d', '#b17a61', '#777c96', '#d9cfc0', '#576b78', '#8e6f8b', '#bac4c0', '#2f3a4b'], color = new THREE.Color();
-    farPeople = new THREE.InstancedMesh(farShape, new THREE.MeshStandardMaterial({ roughness: .95 }), Math.max(1, shown.length)); farPeople.frustumCulled = false; farPeople.count = shown.length;
-    const points = new Float32Array(shown.length * 3);
-    shown.forEach((person, i) => { const raised = person.standing || state.show; temp.position.copy(person.point); if (!raised) temp.position.y -= .22; temp.rotation.set(0, person.angle, 0); temp.scale.set(1, .92 + person.hash / 600, 1); temp.updateMatrix(); farPeople.setMatrixAt(i, temp.matrix); farPeople.setColorAt(i, color.set(clothes[(person.hash + i) % 8])); points.set([person.point.x + .2, person.point.y + 1.75, person.point.z], i * 3); });
-    scene.add(farPeople);
-    if (state.show) { const cloud = new THREE.BufferGeometry(); cloud.setAttribute('position', new THREE.BufferAttribute(points, 3)); sticks = new THREE.Points(cloud, new THREE.PointsMaterial({ color: '#cfeaff', size: .38 * Math.max(1, world.scale * .8), transparent: true, opacity: .85, depthWrite: false, blending: THREE.AdditiveBlending })); sticks.frustumCulled = false; scene.add(sticks); }
+    const shown = Array.from({ length: Math.floor(rest.length / step) }, (_, i) => rest[Math.floor(i * step)].person), clothes = ['#36445a', '#6b4a3f', '#6a6e80', '#a79f93', '#43525b', '#67506a', '#868f8c', '#232a35', '#7c423d', '#30363f', '#4d6378'], color = new THREE.Color();
+    const points = new Float32Array(shown.length * 3); farPeople = new THREE.Group(); scene.add(farPeople);
+    shown.forEach((person, i) => points.set([person.point.x + .2, person.point.y + 1.85, person.point.z], i * 3));
+    for (const upright of [true, false]) {
+      const group = shown.filter(person => (person.standing || state.show) === upright); if (!group.length) continue;
+      const shape = farShape(upright, state.show).clone(), tones = new Float32Array(group.length), mesh = new THREE.InstancedMesh(shape, farMaterial(), group.length); mesh.frustumCulled = false;
+      group.forEach((person, i) => {
+        const seed = (person.hash * 131 + i * 977) % 1009; tones[i] = seed / 1009;
+        temp.position.copy(person.point); temp.rotation.set((seed % 7 - 3) * .012, person.angle + (seed % 23 - 11) * .025, (seed % 11 - 5) * .01); temp.scale.set(.92 + seed % 13 / 70, .88 + seed % 19 / 100, 1); temp.updateMatrix();
+        mesh.setMatrixAt(i, temp.matrix); mesh.setColorAt(i, color.set(clothes[seed % clothes.length]).multiplyScalar(.8 + seed % 29 / 90));
+      });
+      shape.setAttribute('tone', new THREE.InstancedBufferAttribute(tones, 1)); farPeople.add(mesh);
+    }
+    if (state.show) { const cloud = new THREE.BufferGeometry(); cloud.setAttribute('position', new THREE.BufferAttribute(points, 3)); sticks = new THREE.Points(cloud, new THREE.PointsMaterial({ map: sheet(32, (c, n) => { const glow = c.createRadialGradient(n / 2, n / 2, 1, n / 2, n / 2, n / 2); glow.addColorStop(0, '#fff'); glow.addColorStop(.45, '#ffffffd0'); glow.addColorStop(1, '#fff0'); c.fillStyle = glow; c.fillRect(0, 0, n, n); }), color: '#cfeaff', size: .42 * Math.max(1, world.scale * .8), transparent: true, opacity: .85, depthWrite: false, blending: THREE.AdditiveBlending })); sticks.frustumCulled = false; scene.add(sticks); }
   }
 
   // Number labels keep one readable size on screen. Where two would touch, the nearer one shows,
@@ -327,7 +413,10 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
   let showTime = 0, painted = -1000;
   function mood() {
     if (!world) return; const on = state.show;
-    house.intensity = on ? .11 : .72; house.color.set(on ? '#8294bf' : '#ffffff'); house.groundColor.set(on ? '#101b2b' : '#e1e1e1'); sun.intensity = on ? .055 : .34;
+    // One soft key light does the modelling. In Concert mode it comes from the stage instead.
+    house.intensity = on ? .32 : .8; house.color.set(on ? '#7f93c6' : '#f3f6ff'); house.groundColor.set(on ? '#1a2740' : '#97a2b6'); sun.intensity = on ? .36 : .5; sun.color.set(on ? '#8fc4ff' : '#fff0dc');
+    const { main, inRound } = world.model.layout.stage, mid = centre(); if (on && !inRound) { sun.position.set(main[0], 16 * world.scale, main[1]); sun.target.position.set(mid.x, 2, mid.z); } else { sun.position.set(-45, 80, 35); sun.target.position.set(0, 0, 0); }
+    world.beams.filter(beam => beam.spot).forEach((beam, i) => { beam.spot.visible = i < LIMITS.spots; }); world.washes.forEach((wash, i) => { wash.visible = i < LIMITS.washes; });
     scene.fog = on ? new THREE.FogExp2('#07111e', .0038 / world.scale) : null; renderer.setClearColor(on ? 0x060d18 : state.mode === 'pov' ? 0x101b2b : 0x0c1525);
     world.rig.visible = on; paintScreen(world.art.getContext('2d'), 1024, 448, showTime, on, world.theme); world.screen.map.needsUpdate = true; perform(0);
   }
@@ -335,8 +424,9 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     const t = showTime;
     for (const [i, beam] of world.beams.entries()) {
       const end = beam.to.clone(); end.x += Math.sin(t * .32 + i) * .6; end.z += Math.sin(t * .43 + i * 1.7) * .9; const length = beam.from.distanceTo(end);
-      beam.cone.position.copy(beam.from).add(end).multiplyScalar(.5); beam.cone.quaternion.setFromUnitVectors(UP, beam.from.clone().sub(end).normalize()); beam.cone.scale.set(1, length, 1); beam.spot?.target.position.copy(end);
+      temp.position.copy(beam.from).add(end).multiplyScalar(.5); temp.quaternion.setFromUnitVectors(UP, beam.from.clone().sub(end).normalize()); temp.scale.set(1, length, 1); temp.updateMatrix(); world.cones.setMatrixAt(i, temp.matrix); beam.spot?.target.position.copy(end);
     }
+    world.cones.instanceMatrix.needsUpdate = true; farTime.value = t;
     world.performers.forEach((figure, i) => { figure.rotation.y = figure.userData.turn + (state.show ? Math.sin(t * .65 + i) * .065 : 0); figure.userData.arms.forEach((arm, j) => { arm.rotation.x = state.show ? Math.sin(t * .85 + i + j) * .1 : 0; arm.rotation.z = state.show ? (j ? -1 : 1) * (.06 + Math.max(0, Math.sin(t * .45 + i)) * .12) : 0; }); });
     if (state.show && now - painted > 120) { painted = now; paintScreen(world.art.getContext('2d'), 1024, 448, t, true, world.theme); world.screen.map.needsUpdate = true; }
   }
@@ -346,12 +436,19 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
   const awake = () => active && onScreen && !document.hidden && !lost && !disposed && world;
   const animating = () => Boolean(move) || (state.show && !state.paused);
   function kick() { dirty = true; if (!raf && awake()) { last = 0; raf = requestAnimationFrame(draw); } }
-  let slow = 0;
+  // Auto quality: watch real frame times while things move. First draw fewer pixels, then a simpler crowd and fewer lights.
+  let timed = 0, spent = 0;
+  function pace(gap) {
+    if (!auto || !animating()) { timed = spent = 0; return; }
+    timed++; if (timed > 4) spent += gap; if (timed < 24) return;
+    const slow = spent / (timed - 4) > 40; timed = spent = 0; if (!slow) return;
+    if (ratio > 1) { ratio = Math.max(1, ratio - .5); renderer.setPixelRatio(ratio); fit(); }
+    else if (tier !== 'low') { tier = tier === 'high' ? 'mid' : 'low'; LIMITS = TIERS[tier]; crowdKey = ''; mood(); fillCrowd(); }
+  }
   function draw(now) {
     raf = 0; if (!awake()) return;
     const gap = last ? Math.min(100, now - last) : 16; last = now;
-    // If frames stay slow, draw fewer pixels rather than stutter.
-    slow = gap > 45 && animating() ? slow + 1 : Math.max(0, slow - 1); if (slow > 25 && ratio > 1) { ratio = Math.max(1, ratio - .25); slow = 0; renderer.setPixelRatio(ratio); fit(); }
+    pace(gap);
     const end = goal();
     if (move) {
       move.start ||= now; const k = Math.min(1, (now - move.start) / move.duration), ease = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
@@ -359,6 +456,8 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     } else { pose.at.copy(end.at); pose.to.copy(end.to); pose.fov = end.fov; }
     if (state.show && !state.paused) { showTime += gap / 1000; perform(now); crowd.tick(now); }
     world.shell.visible = state.mode === 'pov' && !move; world.labels.visible = state.mode !== 'pov';
+    // Leaving a section, the camera starts inside its outline and beam. Show them once it has backed away.
+    if (state.section) marker.visible = state.mode !== 'pov' && Math.hypot(pose.at.x - state.section.centre[0], pose.at.y - heightAt(state.section, .5), pose.at.z - state.section.centre[1]) > 30 * world.scale;
     camera.position.copy(pose.at); camera.up.copy(UP); camera.lookAt(pose.at.clone().add(pose.to)); if (Math.abs(camera.fov - pose.fov) > .001) { camera.fov = pose.fov; camera.updateProjectionMatrix(); }
     if (world.labels.visible) placeLabels();
     renderer.render(scene, camera); frames++; dirty = false;
@@ -424,6 +523,10 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
   }
 
   return {
+    setQuality(next) {
+      auto = !TIERS[next]; tier = auto ? start : next; LIMITS = TIERS[tier]; ratio = Math.min(devicePixelRatio || 1, LIMITS.ratio); renderer.setPixelRatio(ratio); stills.clear();
+      if (world) { const { model } = world; dispose(world); world = buildWorld(model); scene.add(world.group); crowdKey = ''; mark(); tint(); mood(); fillCrowd(); } fit();
+    },
     setModel(model) { if (world) dispose(world); world = buildWorld(model); scene.add(world.group); state.section = null; crowdKey = ''; clearFar(); near.length = 0; crowd.rebuild('normal'); orbit.az = Math.PI * .75; orbit.el = .75; orbit.zoom = 1; move = null; mark(); tint(); mood(); fillCrowd(); fit(); },
     // Changes only what differs, so a posture change does not redraw the arena.
     set(next) {
@@ -436,6 +539,6 @@ export function createArena(THREE, canvas, { onPick, onLook, onLost, onRestored 
     overview() { orbit.zoom = 1; orbit.el = .75; orbit.az = state.section ? facingAz(state.section) : Math.PI * .75; travel(); },
     face() { look.yaw = look.pitch = 0; look.fov = 55; travel(600); },
     activate(on) { active = on; if (on) fit(); else if (raf) { cancelAnimationFrame(raf); raf = 0; } },
-    turn, zoomBy, still, stats: () => ({ frames, running: Boolean(raf), ratio, moving: Boolean(move), yaw: look.yaw, mode: state.mode, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, memory: { ...renderer.info.memory }, labels: world ? world.labels.children.filter(label => label.visible).map(label => label.userData.zone) : [] })
+    turn, zoomBy, still, stats: () => ({ frames, running: Boolean(raf), ratio, tier, auto, moving: Boolean(move), yaw: look.yaw, mode: state.mode, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, memory: { ...renderer.info.memory }, labels: world ? world.labels.children.filter(label => label.visible).map(label => label.userData.zone) : [] })
   };
 }

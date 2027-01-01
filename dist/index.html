@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=venues-3">
+  <link rel="stylesheet" href="style.css?v=venues-4">
 </head>
 <body>
   <a class="skip-link" href="#ticket-form">Skip to section finder</a>
@@ -177,6 +177,11 @@
           </div>
           <p id="crowd-description" class="hint"></p>
         </div>
+        <div class="field">
+          <label for="quality">3D detail</label>
+          <select id="quality" aria-describedby="quality-hint"><option value="auto">Auto</option><option value="high">High</option><option value="mid">Balanced</option><option value="low">Smoothest</option></select>
+          <p id="quality-hint" class="hint">Auto simplifies the picture if your device slows down. Sections and labels stay the same.</p>
+        </div>
         <button class="secondary" id="pov" type="button">See an illustrative view</button>
         <button class="text-button share" id="share" type="button">Copy link to this view</button>
         <p class="notice"><strong>These are not exact seat views.</strong> The camera sits in the middle of your section, or the rough pen position you pick. Heights, people and anything blocking the stage are estimated.</p>
@@ -286,6 +291,7 @@
         <li>The LED walls, side screens, speakers, lighting rig, stage steps and overhead display follow the mood of the supplied stage photographs and are used in every layout. They are not a verified production or rigging plan.</li>
         <li>Normal mode uses house lights. Concert mode dims them and adds lightsticks, sweeping beams and five simulated performers.</li>
         <li>The performers’ hair and black outfits are inspired by the supplied poster. They are not verified likenesses, and their movement is not synchronised to the music.</li>
+        <li>Only the stage outline comes from a seating plan. Screens, speakers, lights, steps, people and materials are Seatpeek’s own decoration, not confirmed production details.</li>
         <li>Motion can be paused, and starts paused if your device asks for reduced motion.</li>
       </ul>
       <div class="photo-references">
@@ -305,7 +311,7 @@
 
   <script src="tracks.js"></script>
   <script src="playlist.js?v=music-tab-1"></script>
-  <script type="module" src="js/app.js?v=venues-3"></script>
+  <script type="module" src="js/app.js?v=venues-4"></script>
   <noscript><p class="noscript">Seatpeek needs JavaScript to draw the map.</p></noscript>
 </body>
 </html>

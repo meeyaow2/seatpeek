@@ -60,8 +60,10 @@ export function createPlan(container, { onPick }) {
   const pointers = new Map(); let pinch = 0;
   // Numbers keep a readable size on screen. Where two would touch, one waits
   // until the plan is zoomed in. The selected section is always labelled.
+  // The size comes from the observer, so a hidden plan never forces a layout.
+  let shown = [0, 0];
   const label = () => {
-    const perPixel = unit(); if (!Number.isFinite(perPixel) || !perPixel) return;
+    if (!size || !shown[0]) return; const perPixel = Math.max(size.w / zoom / shown[0], size.h / zoom / shown[1]);
     const rank = text => text.classList.contains('selected') ? 0 : text.classList.contains('lit') ? 1 : 2, placed = [];
     // A venue with many sections starts with few numbers, spaced out, and fills in with zoom.
     const gap = (model.venue.sections.length > 100 ? Math.max(1.5, 11 / zoom) : 1.5) * perPixel;
@@ -72,7 +74,7 @@ export function createPlan(container, { onPick }) {
       text.style.display = show ? '' : 'none'; if (show) { text.setAttribute('font-size', font.toFixed(2)); placed.push(box); }
     }
   };
-  new ResizeObserver(() => size && label()).observe(container);
+  new ResizeObserver(entries => { const { width, height } = entries.at(-1).contentRect; shown = [width, height]; label(); }).observe(svg);
   const frame = () => {
     const w = size.w / zoom, h = size.h / zoom, limit = [(size.w - w) / 2, (size.h - h) / 2];
     at = at.map((value, i) => Math.max(-limit[i], Math.min(limit[i], value)));
