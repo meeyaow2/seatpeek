@@ -62,15 +62,16 @@ async function openLayout(id, { announce = true } = {}) {
   const turn = ++request; $('viewer').setAttribute('aria-busy', 'true');
   try {
     const next = await loadModel(id); if (turn !== request) return false;
-    const before = state.section?.id; model = next;
-    const same = before && model.byId.get(before); state.section = same && !same.closed ? same : null;
+    // The same number in another venue is a different place, so it is not carried over.
+    const before = state.section?.id, sameVenue = model?.venue.id === next.venue.id; model = next;
+    const same = before && sameVenue && model.byId.get(before); state.section = same && !same.closed ? same : null;
     if (!state.section) state.row = state.seat = '';
     if (state.facing === 'runway' && !model.layout.stage.runway) state.facing = 'stage';
     state.group = ''; $('load-error').hidden = true;
     fillPickers(); plan.setModel(model); if (arena) arena.setModel(model);
     if (state.view === 'pov' && !state.section) state.view = 'orbit';
     render(); renderAccuracy();
-    if (announce) toast(before && !state.section ? `${model.layout.name}. Section ${before} is not in this layout, so pick another.` : `Showing ${model.layout.name}, ${model.venue.name}.`);
+    if (announce) toast(before && !state.section ? `${model.layout.name}. ${sameVenue ? `Section ${before} is not in this layout, so pick another.` : `Pick a section at the ${model.venue.name}.`}` : `Showing ${model.layout.name}, ${model.venue.name}.`);
     return true;
   } catch {
     if (turn !== request) return false;

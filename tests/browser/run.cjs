@@ -48,9 +48,9 @@ const groups = {
     assert.match(await text(page, '#toast'), /208 is not in this layout/); assert.equal(await text(page, '#selection'), 'No section selected');
     await pick(page, '221'); assert.match(await text(page, '#ticket-error'), /not on sale/);
     await pick(page, '330'); assert.match(await text(page, '#selection-categories'), /From the event plan[\s\S]*CAT 6 · S\$198/);
-    await page.selectOption('#layout', 'exhorizon-2026'); await page.waitForFunction(() => /exhorizon/.test(location.search)); assert.equal(await text(page, '#selection'), 'Section 330', 'a shared section stays selected');
+    await page.selectOption('#layout', 'exhorizon-2026'); await page.waitForFunction(() => /exhorizon/.test(location.search)); assert.equal(await text(page, '#selection'), 'Section 330', 'a shared section stays selected'); await pick(page, '211');
     await page.selectOption('#venue', 'national-stadium'); await page.waitForFunction(() => /national-end/.test(location.search));
-    assert.match(await text(page, '#layout-summary'), /Not a real event/); await pick(page, '107a'); assert.match(await text(page, '#selection-categories'), /not provided/); assert.deepEqual(page.errors, []);
+    assert.match(await text(page, '#layout-summary'), /Not a real event/); assert.equal(await text(page, '#selection'), 'No section selected', 'a section is not carried to another venue'); await pick(page, '107a'); assert.match(await text(page, '#selection-categories'), /not provided/); assert.deepEqual(page.errors, []);
   },
   async compare() {
     const page = await open('?view=plan'); await page.waitForSelector('#area-options button');
