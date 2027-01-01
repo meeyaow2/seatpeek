@@ -1,0 +1,40 @@
+{
+ "id": "national-end-stage",
+ "name": "End stage",
+ "shortName": "Illustrative end stage",
+ "dateLabel": "Illustrative, not a real event",
+ "summary": "A made-up stage at the open end of the bowl, with a runway to a small platform. The floor is left empty, because floor areas change with every event.",
+ "stage": {
+  "outline": [[-66,-27],[-52,-27],[-52,-3],[-16.2,-3],[-14.6,-4.6],[-11.68,-6.28],[-8.32,-6.28],[-5.4,-4.6],[-3.72,-1.68],[-3.72,1.68],[-5.4,4.6],[-8.32,6.28],[-11.68,6.28],[-14.6,4.6],[-16.2,3],[-52,3],[-52,27],[-66,27]],
+  "back": [[-66,-27],[-66,27]],
+  "main": [-59,0],
+  "facing": [1,0],
+  "runway": {
+   "name": "runway platform",
+   "focus": [-10,0]
+  }
+ },
+ "venue": "national-stadium",
+ "kind": "illustrative",
+ "theme": "generic",
+ "date": null,
+ "currency": "S$",
+ "categoryStatus": "unknown",
+ "categoryNote": "This is not a real event, so there are no ticket categories or prices.",
+ "priceNote": "",
+ "categories": {},
+ "areas": [],
+ "sections": {},
+ "closed": [],
+ "inferred": [],
+ "soundDesk": null,
+ "areaNote": "",
+ "sources": [
+  {
+   "id": "seatpeek-illustration",
+   "title": "Stage drawn by Seatpeek. No organiser’s plan was available to check it against.",
+   "checked": "2026-12-31",
+   "supports": "Nothing about a real event. Use it only to compare angles and height."
+  }
+ ]
+}

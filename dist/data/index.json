@@ -1,0 +1,50 @@
+{
+ "version": 1,
+ "defaultLayout": "exhorizon-2026",
+ "venues": [
+  {
+   "id": "singapore-indoor-stadium",
+   "name": "Singapore Indoor Stadium",
+   "file": "venues/singapore-indoor-stadium.json"
+  },
+  {
+   "id": "national-stadium",
+   "name": "National Stadium",
+   "file": "venues/national-stadium.json"
+  }
+ ],
+ "layouts": [
+  {
+   "id": "exhorizon-2026",
+   "venue": "singapore-indoor-stadium",
+   "name": "EXO PLANET #6 · EXhOrizon",
+   "file": "layouts/exhorizon-2026.json",
+   "kind": "event",
+   "date": "2026-07-26"
+  },
+  {
+   "id": "super-show-9-2022",
+   "venue": "singapore-indoor-stadium",
+   "name": "SUPER JUNIOR · SUPER SHOW 9",
+   "file": "layouts/super-show-9-2022.json",
+   "kind": "event",
+   "date": "2022-09-03"
+  },
+  {
+   "id": "national-end-stage",
+   "venue": "national-stadium",
+   "name": "End stage",
+   "file": "layouts/national-end-stage.json",
+   "kind": "illustrative",
+   "date": null
+  },
+  {
+   "id": "national-centre-stage",
+   "venue": "national-stadium",
+   "name": "Centre stage",
+   "file": "layouts/national-centre-stage.json",
+   "kind": "illustrative",
+   "date": null
+  }
+ ]
+}
